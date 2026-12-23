@@ -5,6 +5,7 @@
 /// （出典を作文させない）。
 
 import { frontMatterRange } from "../markdown/front-matter";
+import { isLockedPath } from "./note-path";
 
 /// 材料にするノートの数。多く渡すほど当たりは増えるが、**文脈から
 /// あふれると黙って切れる**。5 本 × 2,000 字で 1 万字、日本語で約 5,000
@@ -17,11 +18,13 @@ export const SOURCE_CHARS = 2000;
 export type Hit = { path: string; title: string; snippet: string };
 
 /// 語ごとに探した当たりを束ねる。**同じノートは一度だけ**、上から数本。
+/// **施錠したノートは外す**（ADR-0062。31-3）— 索引には題だけ載っているので題で
+/// 当たり、解錠している間は読むと平文が返って、モデルに渡っていた
 export function pickSources(hits: readonly Hit[]): Hit[] {
   const seen = new Set<string>();
   const found: Hit[] = [];
   for (const hit of hits) {
-    if (seen.has(hit.path)) continue;
+    if (seen.has(hit.path) || isLockedPath(hit.path)) continue;
     seen.add(hit.path);
     found.push(hit);
     if (found.length >= SOURCE_LIMIT) break;

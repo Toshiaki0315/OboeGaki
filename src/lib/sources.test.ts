@@ -11,6 +11,17 @@ import {
 const hit = (path: string, title = path) => ({ path, title, snippet: "" });
 
 describe("pickSources", () => {
+  it("test_施錠したノートは材料にしない_枠も取らせない（31-3 / ADR-0062）", () => {
+    // 索引には題だけ載っているので、題が当たると混ざる。解錠中は平文が読めてしまう
+    const many = [
+      hit("給与.md.enc"),
+      ...Array.from({ length: SOURCE_LIMIT }, (_, i) => hit(`n${i}.md`)),
+    ];
+    const picked = pickSources(many);
+    expect(picked).toHaveLength(SOURCE_LIMIT);
+    expect(picked.map((found) => found.path)).not.toContain("給与.md.enc");
+  });
+
   it("test_同じノートは一度だけ（語ごとに探すので重なる）", () => {
     const picked = pickSources([hit("a.md"), hit("b.md"), hit("a.md")]);
     expect(picked.map((entry) => entry.path)).toEqual(["a.md", "b.md"]);

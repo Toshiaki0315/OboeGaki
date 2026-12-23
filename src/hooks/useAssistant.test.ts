@@ -346,4 +346,18 @@ describe("useAssistant", () => {
       expect.stringContaining("macOS"),
     );
   });
+
+  test("test_質問の材料に施錠ノートしか当たらなければ_読まず_モデルにも頼まない（31-3）", async () => {
+    mocked.searchNotes.mockResolvedValue({
+      hits: [{ path: "給与.md.enc", title: "給与", snippet: "" }],
+      unreadable: [],
+    });
+    mocked.readNote.mockResolvedValue("秘密の平文");
+    const { result } = renderHook(() => useAssistant(input()));
+    act(() => result.current.setQuestion("給与"));
+    await act(() => result.current.askQuestion());
+    expect(mocked.readNote).not.toHaveBeenCalled();
+    expect(mocked.llmGenerate).not.toHaveBeenCalled();
+    expect(result.current.answer).toContain("見つかりませんでした");
+  });
 });
