@@ -157,4 +157,14 @@ describe("App の配線", () => {
     expect(body).not.toContain("void openExternalUrl(action.payload);");
     expect(body).toContain("リンクを開けませんでした");
   });
+
+  test("test_保管フォルダ全体の書き換えは_rewriteNotes_を通す（31-2）", () => {
+    // 直に書き換えて adopt すると、待つ間に開いた別のノートへ本文が入る
+    for (const name of ["confirmTagName", "handleReplaceAll"]) {
+      const start = source.indexOf(`async function ${name}(`);
+      const body = source.slice(start, source.indexOf("\n  }\n", start));
+      expect(body, name).toContain("noteCommands.rewriteNotes(");
+      expect(body, name).not.toContain("adopt(");
+    }
+  });
 });

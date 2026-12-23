@@ -790,3 +790,71 @@ describe("書いている間の打鍵（24-1）", () => {
     expect(onStatus).not.toHaveBeenLastCalledWith("保存済み");
   });
 });
+
+// 待つ間に別のノートへ移ったら、届いた本文を今のノートに入れない（31-2 /
+// レビュー 2026-12-24）。以前は B の画面が A の本文に替わり、次の打鍵で B が
+// A の中身で上書きされた
+describe("useNoteSync: 本文は、そのノートを開いているときだけ受け取る（31-2）", () => {
+  test("test_外部の変更を読む間に別のノートへ移ったら_差し替えない", async () => {
+    let resolve!: (text: string) => void;
+    mocked.readNote.mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const base = input();
+    const { result, rerender } = renderHook(
+      (props: NoteSyncInput) => useNoteSync(props),
+      { initialProps: base },
+    );
+    act(() => {
+      external!({ path: "/v/a.md", kind: "changed" });
+    });
+    rerender({ ...base, currentPath: "/v/b.md" });
+    act(() => result.current.noteChanged(() => "B に打った字"));
+    await act(async () => resolve("A の新しい本文"));
+    expect(base.replaceText).not.toHaveBeenCalled();
+    expect(result.current.conflict).toBeNull();
+    await tick(800); // B の予約を巻き添えで捨てていない
+    expect(mocked.writeNote).toHaveBeenCalledWith(
+      "/v",
+      "/v/b.md",
+      "B に打った字",
+      60,
+    );
+  });
+
+  test("test_adopt_と_receive_は_別のノートの本文なら何もしない", () => {
+    const given = input({ currentPath: "/v/b.md" });
+    const { result } = renderHook(() => useNoteSync(given));
+    act(() => result.current.adopt({ path: "/v/a.md", text: "A の本文" }));
+    act(() => {
+      expect(
+        result.current.receive({ path: "/v/a.md", text: "A の本文" }),
+      ).toBe(false);
+    });
+    expect(given.replaceText).not.toHaveBeenCalled();
+  });
+
+  test("test_receive_は_打ちかけが無ければ差し替え_あれば競合の 3 択に回す", () => {
+    const given = input();
+    const { result } = renderHook(() => useNoteSync(given));
+    act(() => {
+      expect(result.current.receive({ path: "/v/a.md", text: "置換後" })).toBe(
+        true,
+      );
+    });
+    expect(given.replaceText).toHaveBeenCalledWith("置換後");
+    act(() => result.current.noteChanged(() => "いまの本文"));
+    act(() => {
+      expect(
+        result.current.receive({ path: "/v/a.md", text: "また置換" }),
+      ).toBe(false);
+    });
+    expect(given.replaceText).toHaveBeenCalledTimes(1);
+    expect(result.current.conflict).toEqual({
+      path: "/v/a.md",
+      externalText: "また置換",
+    });
+  });
+});

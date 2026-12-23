@@ -295,14 +295,49 @@ export function useNoteSync({
     setSavedAt(null);
     if (opened) known.current = opened;
   }
-  /// 予約を捨てて本文を差し替える（版の復元・外部の採用・ピン留め）
-  function adopt(text: string) {
+  /// エディタが今そのノートを表示しているか（31-2）。**開いた本文の持ち主（known）で
+  /// 見る** — currentPath の更新は次の描画まで遅れるので、開いた直後・改名の直後は
+  /// 古いままのことがある
+  function showing(path: string): boolean {
+    if (currentPathRef.current === null) return false;
+    return (known.current?.path ?? currentPathRef.current) === path;
+  }
+  /// 予約を捨てて本文を差し替える（版の復元・外部の採用・改名）。**どのノートの本文か
+  /// を必ず受け取り**、表示しているノートと違えば何もしない — 待つ間に別のノートへ
+  /// 移っていると、そのノートを前のノートの中身で上書きした（31-2）
+  function adopt({ path, text }: { path: string; text: string }) {
+    if (!showing(path)) return;
     discardScheduled();
     pendingSave.current = null;
     dirty.current = false;
-    const path = currentPathRef.current;
-    if (path) known.current = { path, text };
+    known.current = { path, text };
     replaceTextRef.current(text);
+  }
+  /// ディスクの本文が変わった（外部の変更・ピン留め・置換）。表示しているノートの
+  /// ものだけ受け取る。未編集なら静かに差し替えて true。打ちかけがあれば競合の
+  /// 3 択に回す
+  function receive({ path, text }: { path: string; text: string }): boolean {
+    if (!showing(path)) return false;
+    // 中身が変わっていなければ外部の変更ではない（known の説明を参照）。
+    // 画面と同じでも同様 — 読み直してもキャレットが動くだけ
+    if (known.current?.text === text || text === readTextRef.current()) {
+      return false;
+    }
+    if (!dirty.current) {
+      known.current = { path, text };
+      replaceTextRef.current(text); // 静かにリロード（キャレット維持）
+      return true;
+    }
+    // 競合。3 択（外部 / 自分 / 両方残す = spec §7.5）をアプリ内の
+    // ダイアログで聞く（ネイティブの ask は 2 択しかできない）。
+    // **予約は先に破棄する** — 残したまま聞くと、答える前に自動保存が
+    // 発火して自分の版で外部の変更を潰す（レビュー 2026-09-04）
+    discardScheduled();
+    setConflict({ path, externalText: text });
+    // 競合の解決を待つ間は保存できない。**その間も保険は要る**（H-1）
+    const root = vaultRootRef.current;
+    if (root) void keepStash(root, path, readTextRef.current());
+    return false;
   }
 
   // アンマウント時（ウィンドウを閉じる直前の React 破棄）にも書き切る
@@ -332,7 +367,8 @@ export function useNoteSync({
     if (change.kind === "removed") {
       // 改名・ゴミ箱移動の途中経過でも届くので、**本当に無いときだけ聞く**
       const gone = !(await noteExists(root, change.path));
-      if (!gone) return;
+      // 確かめる間に別のノートへ移っていたら、そのノートの予約を捨てない（31-2）
+      if (!gone || !showing(change.path)) return;
       // **自動保存を止める。** 止めないと、聞いている間に予約が起きて
       // 消えたファイルを黙って作り直してしまう
       discardScheduled();
@@ -341,26 +377,7 @@ export function useNoteSync({
       setDeleted(change.path);
       return;
     }
-    const text = await readNote(root, change.path);
-    // 中身が変わっていなければ外部の変更ではない（known の説明を参照）。
-    // 画面と同じでも同様 — 読み直してもキャレットが動くだけ
-    const unchanged =
-      (known.current?.path === change.path && known.current.text === text) ||
-      text === readTextRef.current();
-    if (unchanged) return;
-    if (!dirty.current) {
-      known.current = { path: change.path, text };
-      replaceTextRef.current(text); // 静かにリロード（キャレット維持）
-      return;
-    }
-    // 競合。3 択（外部 / 自分 / 両方残す = spec §7.5）をアプリ内の
-    // ダイアログで聞く（ネイティブの ask は 2 択しかできない）。
-    // **予約は先に破棄する** — 残したまま聞くと、答える前に自動保存が
-    // 発火して自分の版で外部の変更を潰す（レビュー 2026-09-04）
-    discardScheduled();
-    setConflict({ path: change.path, externalText: text });
-    // 競合の解決を待つ間は保存できない。**その間も保険は要る**（H-1）
-    void keepStash(root, change.path, readTextRef.current());
+    receive({ path: change.path, text: await readNote(root, change.path) });
   }
 
   // 登録は一度だけ。ハンドラが読む値はすべて ref 経由。読み直しの失敗
@@ -392,8 +409,9 @@ export function useNoteSync({
     if (currentPathRef.current !== found.path) return;
     // どの道を選んでも「保存できない状態」は終わる。保険は捨てる
     dropStash(root, found.path);
+    const outside = { path: found.path, text: found.externalText };
     if (choice === "external") {
-      adopt(found.externalText);
+      adopt(outside);
       onStatusRef.current("外部の変更を読み込みました");
       return;
     }
@@ -414,7 +432,7 @@ export function useNoteSync({
     }
     // 両方残す: 自分の版を競合コピーへ、このノートは外部の版に
     const copy = await conflictCopy(root, found.path, readTextRef.current());
-    adopt(found.externalText);
+    adopt(outside);
     await refreshListsRef.current();
     onStatusRef.current(
       `自分の版を「${copy.slice(root.length + 1).replace(NOTE_EXTENSION, "")}」に残しました`,
@@ -509,6 +527,7 @@ export function useNoteSync({
     markOpened,
     renamed,
     adopt,
+    receive,
     conflict,
     resolveConflict,
     deleted,

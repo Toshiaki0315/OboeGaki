@@ -477,6 +477,17 @@ function App() {
       //（/ や : の置換、衝突時の連番）で found.title とずれると、
       // クリックのたびに 2 つ目のノートができる（レビュー 2026-09-04）
       const created = noteStem(path);
+      // 作る間に別のノートへ移った・選び直したなら、そこには差し込まない（31-2）
+      if (
+        currentPathRef.current !== currentPath ||
+        editorRef.current?.getSelection() !== selection
+      ) {
+        await refresh();
+        setStatus(
+          `「${created}」に写しました（選択が変わったので、元の文は残しています）`,
+        );
+        return;
+      }
       editorRef.current?.replaceSelection(`[[${created}]]`);
       await sync.flush();
       await refresh();
@@ -665,7 +676,7 @@ function App() {
       setStatus(`版を戻せませんでした: ${String(error)}`);
       return;
     }
-    adopt(text);
+    adopt({ path: currentPath, text });
     closeDialog();
     setStatus(`${entry.stamp} の版に戻しました`);
   }
@@ -961,13 +972,10 @@ function App() {
       );
       if (!ok) return;
     }
-    await sync.flush();
     try {
-      const outcome = await renameTag(vaultRoot, from, plan.to);
-      if (currentPath && outcome.paths.includes(currentPath)) {
-        const text = await readNote(vaultRoot, currentPath);
-        adopt(text);
-      }
+      const outcome = await noteCommands.rewriteNotes(() =>
+        renameTag(vaultRoot, from, plan.to),
+      );
       if (tagFilter === from) filterByTag(plan.to.toLowerCase());
       await refresh();
       const head =
@@ -1224,7 +1232,7 @@ function App() {
     if (!vaultRoot || !currentPath) return;
     const path = currentPath;
     const result = await qiitaPublish(vaultRoot, path, { ...draft, tags });
-    if (currentPathRef.current === path) adopt(result.text);
+    adopt({ path, text: result.text });
     closeDialog();
     await refresh();
     const done = result.created
@@ -1251,13 +1259,10 @@ function App() {
       { title: APP_NAME, kind: "warning" },
     );
     if (!ok) return;
-    await sync.flush();
     try {
-      const outcome = await replaceApply(vaultRoot, from, to, options);
-      if (currentPath && outcome.paths.includes(currentPath)) {
-        const text = await readNote(vaultRoot, currentPath);
-        adopt(text);
-      }
+      const outcome = await noteCommands.rewriteNotes(() =>
+        replaceApply(vaultRoot, from, to, options),
+      );
       await refresh();
       const head = `${outcome.notes} 件のノート・${outcome.occurrences} 箇所を置換しました`;
       setStatus(

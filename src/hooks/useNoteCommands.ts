@@ -41,7 +41,10 @@ export type NoteSyncPort = {
   flush: () => Promise<void>;
   markOpened: (opened: { path: string; text: string }) => void;
   dropPending: () => void;
-  adopt: (text: string) => void;
+  /// 予約を捨てて差し替える。表示しているノートの本文でなければ何もしない（31-2）
+  adopt: (opened: { path: string; text: string }) => void;
+  /// 書き換わった本文を受け取る。差し替えたら true（打ちかけがあれば競合に回す）
+  receive: (opened: { path: string; text: string }) => boolean;
   renamed: (from: string, to: string) => void;
   /// 開いている本文の一部を差し替える（編集として扱う = 自動保存が走る）
   replaceRange: (from: number, to: number, insert: string) => void;
@@ -186,11 +189,49 @@ export function useNoteCommands(input: NoteCommandsInput) {
     setDoc(null);
   }
 
-  /// 外から書き換わった本文を受け取る（ピン・置換・版の書き戻し）。
+  /// 外から書き換わった本文に差し替える（版の書き戻し・Qiita）。
   /// 見出しの控えも揃える — 追従が「見出しが変わった」と誤認しない
-  function adopt(text: string) {
-    latest.current.sync.adopt(text);
-    headingRef.current = firstHeading(text);
+  function adopt(opened: { path: string; text: string }) {
+    if (shown.current !== null && shown.current !== opened.path) return;
+    latest.current.sync.adopt(opened);
+    headingRef.current = firstHeading(opened.text);
+  }
+
+  /// アプリが本文を書き換えたあと（ピン・置換）。打ちかけがあれば競合に回る
+  function receive(opened: { path: string; text: string }) {
+    if (latest.current.sync.receive(opened)) {
+      headingRef.current = firstHeading(opened.text);
+    }
+  }
+
+  /// ノートのファイルをアプリが書き換える間、保存を止める（31-2）。**書き切り →
+  /// 止める → 書き換える → 受け取る → 解く**。止めないと、その間に打った字の自動
+  /// 保存が書き換えを潰し、別のノートを開くと書き換えた本文がそのノートに入った
+  /// （開く操作の書き切りは、止めが解けるのを待つ）
+  async function whileHeld<T>(work: () => Promise<T>): Promise<T> {
+    const { sync } = latest.current;
+    await sync.flush();
+    const release = sync.holdSaves();
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
+  /// 保管フォルダ全体の書き換え（置換・タグの改名）。`rewrite` は書いたノートの
+  /// パスを返す。開いているノートが入っていれば読み直す
+  async function rewriteNotes<T extends { paths: readonly string[] }>(
+    rewrite: () => Promise<T>,
+  ): Promise<T> {
+    return whileHeld(async () => {
+      const outcome = await rewrite();
+      const { vaultRoot, currentPath: path } = latest.current;
+      if (vaultRoot && path && outcome.paths.includes(path)) {
+        receive({ path, text: await readNote(vaultRoot, path) });
+      }
+      return outcome;
+    });
   }
 
   /// 新しいノート（Cmd+N・フォルダの右クリック）。フォルダを渡すとその中に
@@ -297,7 +338,7 @@ export function useNoteCommands(input: NoteCommandsInput) {
           sync.replaceRange(at, at, `${glue}${heading.line}\n\n`);
         }
       } else {
-        sync.adopt(text);
+        sync.adopt({ path: renamed, text });
       }
       headingRef.current = firstHeading(text);
       status(renameStatusText(outcome));
@@ -460,21 +501,20 @@ export function useNoteCommands(input: NoteCommandsInput) {
   /// ピン留めの付け外し（spec §7.3）。front matter が書き換わるので、
   /// 開いているエディタの内容も返ってきた本文で差し替える
   async function pin(target?: string) {
-    const { vaultRoot, currentPath, notes, sync, refreshLists } =
-      latest.current;
+    const { vaultRoot, currentPath, notes, refreshLists } = latest.current;
     const path = target ?? currentPath;
     if (!vaultRoot || !path) return;
     const current = notes.find((entry) => entry.path === path);
-    await sync.flush(); // 未保存分を書き切ってから front matter を触る
-    let text: string;
     try {
-      text = await pinNote(vaultRoot, path, !current?.pinned);
+      await whileHeld(async () => {
+        const text = await pinNote(vaultRoot, path, !current?.pinned);
+        // 開いているノートなら、書き換わった front matter を受け取る
+        if (path === latest.current.currentPath) receive({ path, text });
+      });
     } catch (error) {
       status(failureText("ピン留め", error));
       return;
     }
-    // 開いているノートなら、書き換わった front matter を読み直す
-    if (path === currentPath) adopt(text);
     await refreshLists();
     status(current?.pinned ? "ピンを外しました" : "ピン留めしました");
   }
@@ -565,6 +605,7 @@ export function useNoteCommands(input: NoteCommandsInput) {
     closeNote,
     clearDoc,
     adopt,
+    rewriteNotes,
     create,
     fromTemplate,
     daily,

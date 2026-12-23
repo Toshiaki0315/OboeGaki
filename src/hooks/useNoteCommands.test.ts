@@ -52,6 +52,7 @@ function port(): NoteSyncPort {
     markOpened: vi.fn(),
     dropPending: vi.fn(),
     adopt: vi.fn(),
+    receive: vi.fn(() => true),
     renamed: vi.fn(),
     replaceRange: vi.fn(),
     holdSaves: vi.fn(() => vi.fn()),
@@ -363,7 +364,10 @@ describe("useNoteCommands", () => {
     const given = input({ currentPath: "/v/旧.md" });
     const { result } = renderHook(() => useNoteCommands(given));
     await act(() => result.current.rename("新"));
-    expect(given.sync.adopt).toHaveBeenCalledWith("# 新\n本文\n");
+    expect(given.sync.adopt).toHaveBeenCalledWith({
+      path: "/v/新.md",
+      text: "# 新\n本文\n",
+    });
     expect(given.sync.markOpened).toHaveBeenCalledWith({
       path: "/v/新.md",
       text: "# 新\n本文\n",
@@ -615,9 +619,10 @@ describe("useNoteCommands", () => {
     const { result } = renderHook(() => useNoteCommands(given));
     await act(() => result.current.pin());
     expect(mocked.pinNote).toHaveBeenCalledWith("/v", "/v/a.md", true);
-    expect(given.sync.adopt).toHaveBeenCalledWith(
-      "---\npinned: true\n---\n# 題\n",
-    );
+    expect(given.sync.receive).toHaveBeenCalledWith({
+      path: "/v/a.md",
+      text: "---\npinned: true\n---\n# 題\n",
+    });
     expect(given.onStatus).toHaveBeenCalledWith("ピン留めしました");
   });
 });
@@ -705,5 +710,70 @@ describe("useNoteCommands: 施錠ノート（TASKS 13-3 / ADR-0062）", () => {
     expect(given.onStatus).toHaveBeenCalledWith(
       "開けませんでした: 消えています",
     );
+  });
+});
+
+// 本文を書き換える操作の間は保存を止め、書き終えた本文を「どのノートのものか」
+// ごと受け取らせる（31-2 / レビュー 2026-12-24）
+describe("useNoteCommands: 開いているノートの書き換え（31-2）", () => {
+  test("test_ピンは_書き切り_保存を止め_受け取らせてから_止めを解く", async () => {
+    const order: string[] = [];
+    const sync = port();
+    vi.mocked(sync.flush).mockImplementation(async () => {
+      order.push("flush");
+    });
+    vi.mocked(sync.holdSaves).mockImplementation(() => {
+      order.push("hold");
+      return () => order.push("release");
+    });
+    vi.mocked(sync.receive).mockImplementation(() => {
+      order.push("receive");
+      return true;
+    });
+    mocked.pinNote.mockImplementation(async () => {
+      order.push("pin");
+      return "---\npinned: true\n---\n# 題\n";
+    });
+    const given = input({ currentPath: "/v/a.md", sync });
+    const { result } = renderHook(() => useNoteCommands(given));
+    await act(() => result.current.pin());
+    expect(order).toEqual(["flush", "hold", "pin", "receive", "release"]);
+    expect(sync.receive).toHaveBeenCalledWith({
+      path: "/v/a.md",
+      text: "---\npinned: true\n---\n# 題\n",
+    });
+  });
+
+  test("test_まとめての書き換えは_開いているノートが対象だったときだけ読み直す", async () => {
+    mocked.readNote.mockResolvedValue("置換後");
+    const given = input({ currentPath: "/v/a.md" });
+    const { result } = renderHook(() => useNoteCommands(given));
+    await act(async () => {
+      await result.current.rewriteNotes(async () => ({ paths: ["/v/b.md"] }));
+    });
+    expect(given.sync.receive).not.toHaveBeenCalled();
+    await act(async () => {
+      await result.current.rewriteNotes(async () => ({ paths: ["/v/a.md"] }));
+    });
+    expect(given.sync.receive).toHaveBeenCalledWith({
+      path: "/v/a.md",
+      text: "置換後",
+    });
+  });
+
+  test("test_書き換えが失敗しても_保存の止めは解く", async () => {
+    const release = vi.fn();
+    const sync = port();
+    vi.mocked(sync.holdSaves).mockReturnValue(release);
+    const given = input({ currentPath: "/v/a.md", sync });
+    const { result } = renderHook(() => useNoteCommands(given));
+    await act(async () => {
+      await expect(
+        result.current.rewriteNotes(async () => {
+          throw new Error("だめ");
+        }),
+      ).rejects.toThrow("だめ");
+    });
+    expect(release).toHaveBeenCalled();
   });
 });
