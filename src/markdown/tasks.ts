@@ -13,6 +13,7 @@ export function lineStartOffset(text: string, line: number): number | null {
 }
 
 import { frontMatterRange } from "./front-matter";
+import { fenceTracker } from "./fence";
 import { TASK_LINE_RE } from "./syntax";
 
 /// その行がやることの印を持つか。持てば済んだかと本文
@@ -67,13 +68,9 @@ export function completeMatching(
     ? text.slice(0, front.bodyStart).split("\n").length - 1
     : 0;
   if (line < bodyLine) return { kind: "mismatch" };
-  let inFence = false;
-  for (let number = bodyLine; number < line; number++) {
-    const trimmed = lines[number].trimStart();
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~"))
-      inFence = !inFence;
-  }
-  if (inFence) return { kind: "mismatch" };
+  const step = fenceTracker();
+  for (let number = bodyLine; number < line; number++) step(lines[number]);
+  if (step(lines[line]) !== "text") return { kind: "mismatch" };
   const marker = taskMarkerOf(lines[line]);
   if (!marker || marker.body.trim() !== expected) return { kind: "mismatch" };
   if (marker.done) return { kind: "done" };

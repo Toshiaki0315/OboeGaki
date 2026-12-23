@@ -99,7 +99,7 @@ pub fn with_title(text: &str, title: &str) -> String {
 
     let lines: Vec<&str> = text.split('\n').collect();
     let mut in_front_matter = false;
-    let mut in_fence = false;
+    let mut fences = crate::fence::Fences::new();
     let mut heading: Option<usize> = None;
     for (number, line) in lines.iter().enumerate() {
         if number == 0 && line.trim_end() == "---" {
@@ -112,12 +112,7 @@ pub fn with_title(text: &str, title: &str) -> String {
             }
             continue;
         }
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
+        if !fences.is_text(line) {
             continue;
         }
         if line

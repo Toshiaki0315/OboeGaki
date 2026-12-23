@@ -60,14 +60,9 @@ pub fn context_line(text: &str, name: &str) -> String {
 fn body_lines(text: &str) -> Vec<String> {
     let body = crate::front_matter::body(text);
     let mut lines = Vec::new();
-    let mut in_fence = false;
+    let mut fences = crate::fence::Fences::new();
     for line in body.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
+        if !fences.is_text(line) {
             continue;
         }
         lines.push(crate::tags::mask_inline_code(line));
@@ -160,16 +155,10 @@ pub fn rewrite_wikilinks(text: &str, old: &str, new: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     out.push_str(head);
     let mut changed = false;
-    let mut in_fence = false;
+    let mut fences = crate::fence::Fences::new();
     // 行末の改行を保つため split_inclusive
     for line in body.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            out.push_str(line);
-            continue;
-        }
-        if in_fence {
+        if !fences.is_text(line) {
             out.push_str(line);
             continue;
         }

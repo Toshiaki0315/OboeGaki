@@ -20,17 +20,12 @@ pub fn extract_tasks(text: &str) -> Vec<TaskItem> {
     let (front, rest) = crate::front_matter::split(text);
     let front_lines = front.matches('\n').count();
     let mut found = Vec::new();
-    let mut in_fence = false;
+    let mut fences = crate::fence::Fences::new();
     for (offset, line) in rest.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
+        if !fences.is_text(line) {
             continue;
         }
-        if in_fence {
-            continue;
-        }
-        if let Some((done, body)) = task_marker(trimmed) {
+        if let Some((done, body)) = task_marker(line.trim_start()) {
             found.push(TaskItem {
                 line: front_lines + offset,
                 text: body.trim().to_string(),

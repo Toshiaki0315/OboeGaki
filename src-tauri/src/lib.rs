@@ -8,6 +8,7 @@
 pub mod assets;
 pub mod autosave;
 pub mod commands;
+pub mod fence;
 pub mod fm;
 pub mod front_matter;
 mod history;

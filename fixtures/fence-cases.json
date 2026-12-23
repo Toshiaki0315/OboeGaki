@@ -1,0 +1,170 @@
+[
+  {
+    "name": "ふつうの囲み",
+    "text": "前\n```js\ncode\n```\n後",
+    "code": [
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "name": "チルダの囲み",
+    "text": "~~~\ncode\n~~~\n後",
+    "code": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "name": "リスト項目の頭の囲み",
+    "text": "- 手順\n- ```js\n  npm test\n  ```\n\n後",
+    "code": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "name": "番号の項目の頭の囲み",
+    "text": "1. ```\n   x\n   ```\n2. 次\n\n後",
+    "code": [
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "name": "リストの中に字下げした囲み",
+    "text": "- 手順\n\n  ```\n  x\n  ```\n\n後",
+    "code": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "name": "引用の中の囲み",
+    "text": "> ```\n> x\n> ```\n> 引用\n\n後",
+    "code": [
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  {
+    "name": "引用の囲みは引用が終わると閉じる",
+    "text": "> ```\n> x\n\n後",
+    "code": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  {
+    "name": "項目の囲みは字下げが戻ると閉じる",
+    "text": "- ```\n  x\n\n後",
+    "code": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "name": "1 行のコードは囲みではない",
+    "text": "```npm test``` を回す\n後",
+    "code": [
+      false,
+      false
+    ]
+  },
+  {
+    "name": "長い囲みの中の短い囲み",
+    "text": "````md\n```\nx\n```\n````\n後",
+    "code": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "name": "バッククォートの中のチルダ",
+    "text": "```\n~~~\n```\n後",
+    "code": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "name": "閉じの後ろに字があれば閉じない",
+    "text": "```\nx\n``` まだ\n```\n後",
+    "code": [
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "name": "開きより長い閉じ",
+    "text": "```\nx\n`````\n後",
+    "code": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "name": "閉じの無い囲みは文末まで",
+    "text": "```\nx\ny",
+    "code": [
+      true,
+      true,
+      true
+    ]
+  },
+  {
+    "name": "チルダの囲みの説明にはバッククォートを書ける",
+    "text": "~~~ `a`\nx\n~~~\n後",
+    "code": [
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  {
+    "name": "3 本に足りない",
+    "text": "``\n後",
+    "code": [
+      false,
+      false
+    ]
+  }
+]

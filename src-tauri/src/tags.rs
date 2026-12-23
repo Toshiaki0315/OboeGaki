@@ -7,14 +7,9 @@
 /// 正規化済みタグを、重複を除いて出現順に返す。
 pub fn extract_tags(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    let mut in_fence = false;
+    let mut fences = crate::fence::Fences::new();
     for line in text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
+        if !fences.is_text(line) {
             continue;
         }
         for tag in tags_in_line(&mask_inline_code(line)) {

@@ -30,7 +30,9 @@ pub const INDEX_FILE: &str = "index.sqlite";
 /// 3: tags テーブルを追加（サイドバーのタグ一覧）
 /// 5: links テーブルを追加（バックリンク。E-6）
 /// 6: links に relation を足した（続柄。M-3）
-const SCHEMA_VERSION: i64 = 7; // 7: tasks 表（ADR-0056）
+/// 7: tasks 表（ADR-0056）
+/// 8: 表の形は同じ。囲みの見分け方が変わったので、やること・タグ・リンクを拾い直す（31-5）
+const SCHEMA_VERSION: i64 = 8;
 /// この文字数以上なら trigram FTS、未満なら LIKE フォールバック。
 const FTS_MIN_CHARS: usize = 3;
 const SEARCH_LIMIT: usize = 50;

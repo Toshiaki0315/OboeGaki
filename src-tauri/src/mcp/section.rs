@@ -11,25 +11,12 @@ pub fn section_end(text: &str, heading: &str) -> Option<usize> {
     if wanted.is_empty() {
         return None;
     }
-    let mut fence: Option<(char, usize)> = None;
+    let mut fences = crate::fence::Fences::new();
     let mut level = 0usize;
     let mut found = false;
     let mut offset = 0usize;
     for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if let Some((open_char, open_len)) = fence {
-            // 閉じは**同じ字で同じ長さ以上**、後ろは空白だけ（CommonMark）。
-            // 種類と長さを見ずにトグルすると ```` の中の ``` で閉じてしまう
-            if let Some((c, n)) = fence_of(trimmed) {
-                if c == open_char && n >= open_len && trimmed[n..].trim().is_empty() {
-                    fence = None;
-                }
-            }
-            offset += line.len();
-            continue;
-        }
-        if let Some(opened) = fence_of(trimmed) {
-            fence = Some(opened);
+        if !fences.is_text(line) {
             offset += line.len();
             continue;
         }
@@ -46,16 +33,6 @@ pub fn section_end(text: &str, heading: &str) -> Option<usize> {
         offset += line.len();
     }
     found.then_some(text.len())
-}
-
-/// 行頭（字下げを除く）のコードフェンス。(字, 本数)。3 本未満は None
-fn fence_of(trimmed: &str) -> Option<(char, usize)> {
-    let first = trimmed.chars().next()?;
-    if first != '`' && first != '~' {
-        return None;
-    }
-    let count = trimmed.chars().take_while(|c| *c == first).count();
-    (count >= 3).then_some((first, count))
 }
 
 /// `## 見出し ##` → (深さ, 題)。見出しでなければ None
@@ -90,17 +67,9 @@ mod tests {
                 let wanted = heading.trim().to_lowercase();
                 let mut offset = 0;
                 let mut start = None;
-                let mut fence: Option<(char, usize)> = None;
+                let mut fences = crate::fence::Fences::new();
                 for line in text.split_inclusive('\n') {
-                    let trimmed = line.trim_start();
-                    if let Some((c, n)) = fence {
-                        if let Some((cc, nn)) = fence_of(trimmed) {
-                            if cc == c && nn >= n {
-                                fence = None;
-                            }
-                        }
-                    } else if let Some(open) = fence_of(trimmed) {
-                        fence = Some(open);
+                    if !fences.is_text(line) {
                     } else if let Some((_, name)) = heading_of(line) {
                         if name.to_lowercase() == wanted {
                             start = Some(offset);

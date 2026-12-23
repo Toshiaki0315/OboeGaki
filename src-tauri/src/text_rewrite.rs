@@ -3,6 +3,8 @@
 // front matter は触らない。コードフェンスとインラインコードの中は既定で
 // 触らない（`include_code` で含める）。大小の区別は選べる。
 
+use crate::fence::FenceLine;
+
 /// `from` を `to` に置き換えた本文と、置き換えた箇所の数。1 箇所も無ければ None。
 /// front matter は触らない。コードの中は `include_code` のときだけ。
 pub fn replace_outside_code(
@@ -19,15 +21,11 @@ pub fn replace_outside_code(
     let mut out = String::with_capacity(text.len());
     out.push_str(head);
     let mut count = 0;
-    let mut in_fence = false;
+    let mut fences = crate::fence::Fences::new();
     for line in body.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            out.push_str(line);
-            continue;
-        }
-        if in_fence && !include_code {
+        // 囲みの行（言語名）は、コードも含めるときでも触らない
+        let kind = fences.step(line);
+        if kind == FenceLine::Fence || (kind == FenceLine::Code && !include_code) {
             out.push_str(line);
             continue;
         }
@@ -55,15 +53,9 @@ pub fn rename_tag(text: &str, old: &str, new: &str) -> Option<(String, usize)> {
     let mut out = String::with_capacity(text.len());
     out.push_str(head);
     let mut count = 0;
-    let mut in_fence = false;
+    let mut fences = crate::fence::Fences::new();
     for line in body.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
-            out.push_str(line);
-            continue;
-        }
-        if in_fence {
+        if !fences.is_text(line) {
             out.push_str(line);
             continue;
         }
