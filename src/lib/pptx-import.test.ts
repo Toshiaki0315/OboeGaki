@@ -681,3 +681,59 @@ describe("中央に揃えた短い行だけの枠（カードのラベル。要�
     expect(md).toContain("- **帳票の** **大量の紙**");
   });
 });
+
+// 並べ替えた資料では、ファイルの番号と実際の順序が合わない。発表者ノートの番号も
+// スライドの番号とは別に振られる（31-6 / レビュー 2026-12-24）
+describe("readPptx: 順序と発表者ノートは資料の中の指し先で読む（31-6）", () => {
+  const P =
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const TYPE =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const slide = (title: string) =>
+    `<p:sld ${P}><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>${title}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`;
+  const notes = (text: string) =>
+    `<p:notes ${P}><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`;
+  const rels = (rows: [string, string, string][]) =>
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rows
+      .map(
+        ([id, type, target]) =>
+          `<Relationship Id="${id}" Type="${TYPE}/${type}" Target="${target}"/>`,
+      )
+      .join("")}</Relationships>`;
+
+  test("test_並べ替えた順で読み_ノートは指しているスライドに付ける", async () => {
+    const zip = new JSZip();
+    zip.file("ppt/slides/slide1.xml", slide("A"));
+    zip.file("ppt/slides/slide2.xml", slide("B"));
+    zip.file("ppt/slides/slide3.xml", slide("C"));
+    // 資料に入っていない残骸は読まない
+    zip.file("ppt/slides/slide4.xml", slide("消した枚"));
+    zip.file(
+      "ppt/presentation.xml",
+      `<p:presentation ${P}><p:sldIdLst><p:sldId id="258" r:id="rId4"/><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId3"/></p:sldIdLst></p:presentation>`,
+    );
+    zip.file(
+      "ppt/_rels/presentation.xml.rels",
+      rels([
+        ["rId2", "slide", "slides/slide1.xml"],
+        ["rId3", "slide", "slides/slide2.xml"],
+        ["rId4", "slide", "/ppt/slides/slide3.xml"],
+      ]),
+    );
+    zip.file("ppt/slides/_rels/slide1.xml.rels", rels([]));
+    zip.file("ppt/slides/_rels/slide2.xml.rels", rels([]));
+    zip.file(
+      "ppt/slides/_rels/slide3.xml.rels",
+      rels([["rId1", "notesSlide", "../notesSlides/notesSlide1.xml"]]),
+    );
+    zip.file("ppt/notesSlides/notesSlide1.xml", notes("C のノート"));
+    const read = await readPptx(
+      await zip.generateAsync({ type: "uint8array" }),
+    );
+    expect(read.map((one) => [one.title, one.notes])).toEqual([
+      ["C", "C のノート"],
+      ["A", ""],
+      ["B", ""],
+    ]);
+  });
+});

@@ -243,24 +243,88 @@ const MONO_FONTS = [
 export async function readPptx(bytes: Uint8Array): Promise<ImportedSlide[]> {
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(bytes);
-  const names = Object.keys(zip.files)
-    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-    // `slide10` が `slide2` より先に来ないよう番号で並べる
-    .sort((a, b) => slideNumber(a) - slideNumber(b));
+  const read = async (name: string) =>
+    zip.files[name] ? await zip.files[name].async("string") : null;
 
   const slides: ImportedSlide[] = [];
-  for (const name of names) {
-    const xml = await zip.files[name].async("string");
-    const notesName = name.replace(
-      /^ppt\/slides\/slide(\d+)\.xml$/,
-      "ppt/notesSlides/notesSlide$1.xml",
-    );
-    const notesXml = zip.files[notesName]
-      ? await zip.files[notesName].async("string")
-      : "";
-    slides.push(parseSlide(xml, notesXml));
+  for (const name of await slideOrder(Object.keys(zip.files), read)) {
+    const xml = await read(name);
+    if (xml === null) continue;
+    slides.push(parseSlide(xml, (await notesOf(name, read)) ?? ""));
   }
   return slides;
+}
+
+type ReadPart = (name: string) => Promise<string | null>;
+
+/// スライドの並び。**資料（presentation.xml）が指す順**で読む（31-6）。並べ替えた
+/// 資料ではファイルの番号と順序が合わず、番号順に読むと元の並びに戻った。指し先を
+/// 読めなければ番号順（今までどおり）
+async function slideOrder(names: string[], read: ReadPart): Promise<string[]> {
+  const main = "ppt/presentation.xml";
+  const presentation = await read(main);
+  if (presentation !== null) {
+    const targets = new Map(
+      (await relationsOf(main, read))?.map((one) => [one.id, one.target]),
+    );
+    const doc = new DOMParser().parseFromString(
+      presentation,
+      "application/xml",
+    );
+    const listed = Array.from(doc.getElementsByTagName("p:sldId"))
+      .map((one) => targets.get(one.getAttribute("r:id") ?? ""))
+      .filter((name): name is string => !!name && names.includes(name));
+    if (listed.length > 0) return listed;
+  }
+  return (
+    names
+      .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
+      // `slide10` が `slide2` より先に来ないよう番号で並べる
+      .sort((a, b) => slideNumber(a) - slideNumber(b))
+  );
+}
+
+/// そのスライドの発表者ノート。**スライドが指すもの**を読む（31-6）。ノートの番号は
+/// 作った順に振られ、スライドの番号とは合わない（番号で引くと別の枚に付いた）。
+/// 指し先の表が無い資料だけ番号で引く
+async function notesOf(slide: string, read: ReadPart): Promise<string | null> {
+  const relations = await relationsOf(slide, read);
+  if (relations !== null) {
+    const found = relations.find((one) => one.type.endsWith("/notesSlide"));
+    return found ? read(found.target) : null;
+  }
+  return read(`ppt/notesSlides/notesSlide${slideNumber(slide)}.xml`);
+}
+
+type Relation = { id: string; type: string; target: string };
+
+/// 部品の指し先の表（`_rels/〜.rels`）。無ければ null
+async function relationsOf(
+  part: string,
+  read: ReadPart,
+): Promise<Relation[] | null> {
+  const cut = part.lastIndexOf("/") + 1;
+  const folder = part.slice(0, cut);
+  const xml = await read(`${folder}_rels/${part.slice(cut)}.rels`);
+  if (xml === null) return null;
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  return Array.from(doc.getElementsByTagName("Relationship")).map((one) => ({
+    id: one.getAttribute("Id") ?? "",
+    type: one.getAttribute("Type") ?? "",
+    target: partPath(folder, one.getAttribute("Target") ?? ""),
+  }));
+}
+
+/// 指し先を zip の中の名前に直す。`/` 始まりは根から、ほかは部品のあるフォルダから
+function partPath(folder: string, target: string): string {
+  const parts: string[] = [];
+  for (const part of (target.startsWith("/") ? target : folder + target).split(
+    "/",
+  )) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return parts.join("/");
 }
 
 function slideNumber(name: string): number {
