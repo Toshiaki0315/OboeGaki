@@ -187,3 +187,17 @@ describe("useExport", () => {
     expect(mocked.exportWriteBinary).toHaveBeenCalled();
   });
 });
+
+describe("useExport: 名前に & を含む画像（31-10）", () => {
+  test("test_逃がした_&amp;_のまま引かず_埋め込む", async () => {
+    mocked.saveTo.mockResolvedValue("/out/題.html");
+    mocked.readNote.mockResolvedValue("![図](attachments/A&B.png)\n");
+    mocked.imageSource.mockImplementation(async (_root, src) =>
+      src === "attachments/A&B.png" ? "data:image/png;base64,AA==" : null,
+    );
+    const { result } = renderHook(() => useExport(input()));
+    await act(() => result.current.handleExport());
+    const [, html] = mocked.exportWrite.mock.calls[0];
+    expect(html).toContain('<img src="data:image/png;base64,AA=="');
+  });
+});

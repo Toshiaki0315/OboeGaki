@@ -26,6 +26,24 @@ export type Replacement = {
   selectEnd: number;
 };
 
+/// `at` の直前・直後に続く `*` の数
+function starsBefore(text: string, at: number): number {
+  let count = 0;
+  while (text[at - count - 1] === "*") count += 1;
+  return count;
+}
+function starsAfter(text: string, at: number): number {
+  let count = 0;
+  while (text[at + count] === "*") count += 1;
+  return count;
+}
+
+/// 斜体（`*`）を外そうとしているが、そこにあるのは太字の `**` だけか。`**` の内側の
+/// 1 本を斜体の記号と取り違えると、太字が外れて斜体になる（31-10）。`***` は両方
+function isStrongOnly(marker: string, before: number, after: number): boolean {
+  return marker === "*" && Math.min(before, after) === 2;
+}
+
 /// 選択範囲を `marker` で囲む。既に囲まれていれば外す。
 /// 「外す」が無いと、間違えて押したときに戻す手段が Cmd+Z しかなくなる。
 export function toggleWrap(
@@ -52,7 +70,8 @@ export function toggleWrap(
   // マーカーが選択の外側にある（`**強調**` の `強調` だけを選んだ状態）
   if (
     text.slice(Math.max(0, start - width), start) === marker &&
-    text.slice(end, end + width) === marker
+    text.slice(end, end + width) === marker &&
+    !isStrongOnly(marker, starsBefore(text, start), starsAfter(text, end))
   ) {
     return {
       start: start - width,
@@ -67,7 +86,12 @@ export function toggleWrap(
   if (
     selected.length >= width * 2 &&
     selected.startsWith(marker) &&
-    selected.endsWith(marker)
+    selected.endsWith(marker) &&
+    !isStrongOnly(
+      marker,
+      starsAfter(selected, 0),
+      starsBefore(selected, selected.length),
+    )
   ) {
     const inner = selected.slice(width, selected.length - width);
     return {

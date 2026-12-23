@@ -51,6 +51,7 @@ pub fn save_bytes_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
             eprintln!("元の権限を写せなかった（このまま保存する）: {error}");
         }
         copy_xattrs(path, temporary.path());
+        keep_created(&meta, temporary.as_file());
     }
     #[cfg(test)]
     if FAIL_SAVE.with(|fail| fail.borrow().as_deref() == Some(path)) {
@@ -140,6 +141,18 @@ thread_local! {
     /// テスト用: 新しいファイルを置く直前に、よそがそのパスへ書いた形にする（24-5）
     pub(crate) static RACE_BEFORE_PERSIST: std::cell::RefCell<Option<(std::path::PathBuf, String)>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// 元のファイルの作成日を一時ファイルへ写す。写さないと、保存のたびに Finder の
+/// 作成日が今になる（31-10）。写せないボリュームでは諦める
+fn keep_created(from: &fs::Metadata, to: &fs::File) {
+    #[cfg(target_os = "macos")]
+    if let Ok(created) = from.created() {
+        use std::os::macos::fs::FileTimesExt;
+        let _ = to.set_times(fs::FileTimes::new().set_created(created));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (from, to);
 }
 
 /// 元のファイルの拡張属性（Finder のタグ・色ラベルなど）を一時ファイルへ写す。
@@ -399,5 +412,27 @@ mod tests {
             xattr::get(&path, "com.oboegaki.test").unwrap(),
             Some(b"hello".to_vec())
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn test_保存しても作成日は変わらない() {
+        // 一時ファイルで置き換えるので、保存のたびに Finder の作成日が今になった（31-10）
+        use std::os::macos::fs::FileTimesExt;
+        let root = tempfile::TempDir::new().unwrap();
+        let path = root.path().join("a.md");
+        fs::write(&path, "旧").unwrap();
+        let born = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_created(born))
+            .unwrap();
+        save_atomic(&path, "新").unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        assert_eq!(meta.created().unwrap(), born);
+        // 更新日は今のまま動く（索引の差分と一覧の並びが見ている）
+        assert!(meta.modified().unwrap().elapsed().unwrap().as_secs() < 60);
     }
 }

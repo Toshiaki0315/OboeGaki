@@ -9,3 +9,14 @@ export function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+
+/// escapeHtml の逆。属性から字面を取り出して名前として引くとき用。`&amp;` は最後 —
+/// 先に戻すと、字として書かれた `&amp;lt;` が `<` になる
+export function unescapeHtml(text: string): string {
+  return text
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}

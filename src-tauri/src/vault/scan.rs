@@ -292,7 +292,9 @@ impl Vault {
         if target == source {
             return Ok(cleaned);
         }
-        if target.exists() {
+        // 大文字小文字だけの変更では、区別しないディスクだと自分自身が「在る」と見える
+        // （31-10）。実体が同じなら衝突ではない
+        if target.exists() && !super::paths::is_same_file(&target, Some(&source)) {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!("同じ名前のフォルダがあります: {renamed}"),
@@ -669,5 +671,23 @@ mod tests {
             vault.scan_locked(),
             vec![root.path().join("仕事/秘密.md.enc")]
         );
+    }
+
+    #[test]
+    fn test_folder_大文字小文字だけの改名ができる() {
+        // macOS のディスクは大文字小文字を区別しないので、新しい名前も「在る」と
+        // 見えて断っていた（31-10）
+        let (root, vault) = temp_vault();
+        blank_note(root.path(), "Work/a.md");
+        assert_eq!(vault.rename_folder("Work", "work").unwrap(), "work");
+        let names: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.eq_ignore_ascii_case("work"))
+            .collect();
+        assert_eq!(names, ["work"]);
+        // 本当に別のフォルダなら今までどおり断る
+        blank_note(root.path(), "home/b.md");
+        assert!(vault.rename_folder("work", "home").is_err());
     }
 }

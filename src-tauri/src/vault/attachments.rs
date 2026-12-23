@@ -96,9 +96,13 @@ impl Vault {
     /// **`attachments/` の中のものしか動かさない。** パスは呼び出し側から
     /// 来るので、ここでもう一度確かめる（ノートを片づけてしまわないため）。
     pub fn trash_attachments(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        // 実体で比べる。保管フォルダの道にシンボリックリンクがあると、画面を回って
+        // きた道と字面が合わず、1 件も片づかなかった（31-10）
+        let real = |dir: &Path| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let attachments = real(&self.attachments_dir());
         let mut moved = Vec::new();
         for path in paths {
-            if path.parent() != Some(self.attachments_dir().as_path()) || !path.is_file() {
+            if path.parent().map(real) != Some(attachments.clone()) || !path.is_file() {
                 eprintln!("添付ではないので動かさない: {}", path.display());
                 continue;
             }
@@ -437,5 +441,24 @@ mod tests {
         std::fs::write(&target, b"x").unwrap();
         std::os::unix::fs::symlink(&target, vault.attachments_dir().join("リンク.mp4")).unwrap();
         assert!(vault.openable_attachment("attachments/リンク.mp4").is_err());
+    }
+
+    #[test]
+    fn test_trash_attachments_保管フォルダの道にリンクがあっても片づける() {
+        // 道の字面で比べていたので、実体の道で渡されると 1 件も動かなかった（31-10）
+        let real = tempfile::TempDir::new().unwrap();
+        let elsewhere = tempfile::TempDir::new().unwrap();
+        let link = elsewhere.path().join("vault");
+        std::os::unix::fs::symlink(real.path(), &link).unwrap();
+        fs::create_dir_all(real.path().join("attachments")).unwrap();
+        fs::write(real.path().join("attachments/a.png"), "x").unwrap();
+        fs::write(real.path().join("b.md"), "x").unwrap();
+        let resolved = real.path().canonicalize().unwrap();
+        let vault = Vault::new(&link);
+        let moved =
+            vault.trash_attachments(&[resolved.join("attachments/a.png"), resolved.join("b.md")]);
+        assert_eq!(moved.len(), 1);
+        assert!(!real.path().join("attachments/a.png").exists());
+        assert!(real.path().join("b.md").exists()); // 添付でなければ動かさない
     }
 }

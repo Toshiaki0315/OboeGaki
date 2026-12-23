@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { useLatest } from "./useLatest";
+import { unescapeHtml } from "../lib/html-escape";
 import { isLockedPath, noteStem } from "../lib/note-path";
 import { buildDocx } from "../lib/export-docx";
 import { ocrFailureText, ocrReaderFrom } from "../lib/ocr";
@@ -157,7 +158,9 @@ export function useExport(input: ExportInput) {
     const sources = new Set([...html.matchAll(tag)].map((found) => found[1]));
     const resolved = new Map<string, string>();
     for (const src of sources) {
-      const data = await imageSource(root, src);
+      // HTML の属性として逃がした字（`&amp;`）を戻してから引く。戻さないと名前に
+      // `&` を含む画像が見つからず、埋め込まれなかった（31-10）
+      const data = await imageSource(root, unescapeHtml(src));
       if (data) resolved.set(src, data);
     }
     return html.replace(tag, (whole, src: string, rest: string) => {

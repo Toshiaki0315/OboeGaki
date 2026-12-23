@@ -19,6 +19,25 @@ import {
 import { LANG } from "./test-utils";
 
 describe("toggleWrap", () => {
+  // `**` の内側の 1 本を斜体の記号と取り違え、太字を外して斜体にしていた（31-10）
+  const press = (text: string, picked: string, marker: string) => {
+    const at = text.indexOf(picked);
+    const done = toggleWrap(text, at, at + picked.length, marker);
+    return text.slice(0, done.start) + done.text + text.slice(done.end);
+  };
+  test("test_太字の中の字を選んで斜体にすると_太字のまま斜体が重なる", () => {
+    expect(press("**強調**", "強調", "*")).toBe("***強調***");
+    expect(press("**強調**", "**強調**", "*")).toBe("***強調***");
+  });
+
+  test("test_太字と斜体の両方なら_押したほうだけ外す", () => {
+    expect(press("***強調***", "強調", "*")).toBe("**強調**");
+    expect(press("***強調***", "***強調***", "*")).toBe("**強調**");
+    expect(press("***強調***", "強調", "**")).toBe("*強調*");
+    expect(press("*強調*", "強調", "**")).toBe("***強調***");
+    expect(press("*強調*", "強調", "*")).toBe("強調");
+  });
+
   test("選択が無ければ記号だけ置いて間にキャレットを入れる", () => {
     expect(toggleWrap("あい", 1, 1, "**")).toEqual({
       start: 1,
