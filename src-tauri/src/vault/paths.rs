@@ -49,6 +49,15 @@ pub fn is_locked_note(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 31-1 より前に、名前がぶつかって崩れた施錠ノートの名前（`秘密.md-2.enc`）なら、
+/// あるべき幹（`秘密-2`）。中身は見ない
+pub(super) fn broken_locked_stem(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let (stem, number) = name.strip_suffix(".enc")?.rsplit_once(".md-")?;
+    let numbered = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '-');
+    (!stem.is_empty() && numbered).then(|| format!("{stem}-{number}"))
+}
+
 /// ノートの題（ファイル名から `.md` / `.markdown` / `.md.enc` を外したもの）
 pub fn note_stem(path: &Path) -> String {
     let name = path
@@ -231,7 +240,19 @@ pub fn is_skipped(name: &str) -> bool {
 
 /// ファイル名を「幹」と「点つきの拡張子」に分ける。幹が無ければ「無題」、
 /// 拡張子が無ければ `default_suffix`（4 か所で同じ組み合わせを書いていた。19-3）
+///
+/// **施錠ノートは `.md.enc` までが拡張子**（31-1）。最後の点で切ると幹が `秘密.md` に
+/// なり、名前がぶつかったとき `秘密.md-2.enc` という施錠ノートに見えない名前ができた
 pub fn split_name(path: &Path, default_suffix: &str) -> (String, String) {
+    if is_locked_note(path) {
+        let stem = note_stem(path);
+        let suffix = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name[stem.len()..].to_string())
+            .unwrap_or_else(|| LOCKED_SUFFIX.to_string());
+        return (stem, suffix);
+    }
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -255,6 +276,15 @@ mod tests {
     use std::fs;
 
     // ------------------------------------------ 施錠ノート（TASKS 13-2 / ADR-0062）
+
+    #[test]
+    fn test_split_name_施錠ノートは_md_enc_までを拡張子と見る() {
+        let of = |name: &str| split_name(Path::new(name), ".md");
+        assert_eq!(of("/v/秘密.md.enc"), ("秘密".into(), ".md.enc".into()));
+        assert_eq!(of("/v/秘密.MD.ENC"), ("秘密".into(), ".MD.ENC".into()));
+        assert_eq!(of("/v/a.md"), ("a".into(), ".md".into()));
+        assert_eq!(of("/v/a"), ("a".into(), ".md".into()));
+    }
 
     #[test]
     fn test_施錠ノートは_md_enc_で見分ける() {

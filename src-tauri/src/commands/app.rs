@@ -96,6 +96,11 @@ pub async fn vault_open(
         std::thread::spawn(move || {
             use tauri::Emitter;
             let vault = Vault::new(&root);
+            // 崩れた名前の施錠ノートを、一覧に載せる前に直す（31-1）
+            let repaired = vault.repair_locked_names();
+            if repaired > 0 {
+                eprintln!("施錠ノートの名前を {repaired} 件直した");
+            }
             // 全走査は 1 本ずつ（sync_gate）。開いた直後にフォルダ改名や
             // 手動同期が重なると、古いスナップショットの「消えた」が
             // 新しい行を消す（レビュー 2026-09-04）

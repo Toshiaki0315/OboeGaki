@@ -39,7 +39,7 @@ impl Vault {
         self.scan_with(is_locked_note)
     }
 
-    fn scan_with(&self, accept: fn(&Path) -> bool) -> Vec<PathBuf> {
+    pub(super) fn scan_with(&self, accept: fn(&Path) -> bool) -> Vec<PathBuf> {
         let mut found = Vec::new();
         if !self.root.is_dir() {
             return found;

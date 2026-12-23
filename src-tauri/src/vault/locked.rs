@@ -78,6 +78,34 @@ pub fn unlock(vault: &Vault, password: &str) -> Result<Key, LockError> {
     Err(failure.unwrap_or(LockError::NoLockedNotes))
 }
 
+impl Vault {
+    /// 名前がぶつかって `秘密.md-2.enc` に崩れた施錠ノートを `秘密-2.md.enc` に直す
+    /// （31-1）。崩れたままだと一覧にもゴミ箱にも出ず、パスワードの変更からも漏れる。
+    /// **中身が施錠ノートのものだけ**（同じ形の名前の人のファイルは触らない）。直した数を返す
+    pub fn repair_locked_names(&self) -> usize {
+        let broken = |path: &Path| super::paths::broken_locked_stem(path).is_some();
+        let mut found = self.scan_with(broken);
+        super::collect_files(&self.trash_dir(), &mut found, broken);
+        let mut repaired = 0;
+        for path in found {
+            let (Some(stem), Some(folder)) =
+                (super::paths::broken_locked_stem(&path), path.parent())
+            else {
+                continue;
+            };
+            if !fs::read(&path).is_ok_and(|bytes| lock::is_locked(&bytes)) {
+                continue;
+            }
+            let target = super::unique_path(folder, &stem, super::LOCKED_SUFFIX, None);
+            match fs::rename(&path, &target) {
+                Ok(()) => repaired += 1,
+                Err(error) => eprintln!("施錠ノートの名前を直せなかった: {error}"),
+            }
+        }
+        repaired
+    }
+}
+
 // ------------------------------------------- 施錠する・外す・鍵の変更（13-5）
 
 /// 施錠を外したもの・施錠したものの名前（同じフォルダ・同じ題。重なれば枝番）
@@ -479,5 +507,57 @@ mod tests {
             unlock(&vault, "ちがう").err(),
             Some(LockError::WrongPassword)
         );
+    }
+
+    // ---------------- 名前がぶつかっても施錠ノートのまま（31-1 / レビュー 2026-12-24）
+
+    fn put(path: &std::path::Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_locked(path, &key(), text).unwrap();
+    }
+
+    #[test]
+    fn test_同名の施錠ノートを捨てて戻しても_施錠ノートのまま一覧に出る() {
+        // 以前は `秘密.md-123.enc` になり、ゴミ箱に見えないまま期限で消えた
+        let (root, vault) = temp_vault();
+        let path = root.path().join("秘密.md.enc");
+        put(&path, "一");
+        let first = vault.trash_note(&path).unwrap();
+        put(&path, "二");
+        let second = vault.trash_note(&path).unwrap();
+        assert!(super::super::is_locked_note(&second), "{second:?}");
+        assert_eq!(vault.trash_entries().len(), 2);
+        put(&path, "三");
+        let back = vault.restore(&first).unwrap();
+        assert_eq!(back.file_name().unwrap().to_str(), Some("秘密-2.md.enc"));
+        assert_eq!(vault.scan_locked().len(), 2);
+    }
+
+    #[test]
+    fn test_同名の施錠ノートがあるフォルダへ移しても_施錠ノートのまま() {
+        let (root, vault) = temp_vault();
+        let path = root.path().join("秘密.md.enc");
+        put(&path, "一");
+        put(&root.path().join("仕事/秘密.md.enc"), "二");
+        let moved = vault.move_note(&path, "仕事").unwrap();
+        assert_eq!(moved.file_name().unwrap().to_str(), Some("秘密-2.md.enc"));
+        assert_eq!(vault.scan_locked().len(), 2);
+    }
+
+    #[test]
+    fn test_崩れた名前の施錠ノートを直す_ほかのファイルは触らない() {
+        let (root, vault) = temp_vault();
+        put(&root.path().join("仕事/秘密.md.enc"), "一");
+        put(&root.path().join("仕事/秘密.md-2.enc"), "二");
+        put(&vault.trash_dir().join("日記.md-1798056994.enc"), "三");
+        // 名前が似ていても中身が施錠ノートでなければ、人のファイル
+        let other = root.path().join("控え.md-2.enc");
+        std::fs::write(&other, b"not ours").unwrap();
+        assert_eq!(vault.repair_locked_names(), 2);
+        assert_eq!(vault.scan_locked().len(), 2);
+        assert!(root.path().join("仕事/秘密-2.md.enc").is_file());
+        assert_eq!(vault.trash_entries().len(), 1);
+        assert!(other.is_file());
+        assert_eq!(vault.repair_locked_names(), 0, "2 度目は何もしない");
     }
 }
