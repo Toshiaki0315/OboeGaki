@@ -429,6 +429,14 @@ impl McpVault {
                 "ノートが変わっています（read_note で読み直してから書いてください）: {cleaned}"
             ));
         }
+        // 切れて渡した本文を元に書き戻させない（31-4）。AI が見ていない後ろが、
+        // 差し替えると消える。足すのは見ていないところを壊さないので通す
+        if current.truncated {
+            return Err(format!(
+                "長いノートなので差し替えられません（read_note は先頭の {MAX_TEXT_CHARS} 字しか返さず、\
+                 書き戻すと残りが消えます）。append_to_note で足してください: {cleaned}"
+            ));
+        }
         // **差し替える前の姿は必ず残す**（ADR-0023 / T7）。アプリが動いていても
         // 頼らない — watcher は外部変更で版を残さないので、開いていないノート
         // を差し替えると旧本文がどこにも無くなる（レビュー 2026-09-14）。
@@ -880,6 +888,31 @@ mod tests {
         assert_eq!(versions.len(), 1);
         let kept = mcp.history_text("設計.md", &versions[0].stamp).unwrap();
         assert!(kept.text.contains("古い本文"));
+    }
+
+    #[test]
+    fn test_replace_note_長くて先頭しか渡せないノートは差し替えない() {
+        // read_note は MAX_TEXT_CHARS で切る。切れた本文を直して書き戻すと、AI が
+        // 見ていない後ろが消えた（31-4）
+        let (root, _vault) = temp_vault();
+        let long = format!(
+            "# 長い\n\n{}\n末尾の大事な行\n",
+            "あ".repeat(MAX_TEXT_CHARS)
+        );
+        note(root.path(), "長い.md", &long);
+        let mcp = McpVault::open(root.path()).unwrap();
+        let before = mcp.read_note("長い.md").unwrap();
+        assert!(before.truncated);
+        let error = mcp
+            .replace_note("長い.md", &before.text, before.mtime_ms)
+            .unwrap_err();
+        assert!(error.contains("append_to_note"), "{error}");
+        assert_eq!(
+            fs::read_to_string(root.path().join("長い.md")).unwrap(),
+            long
+        );
+        // 足すのはできる（見ていないところを壊さない）
+        mcp.append_to_note("長い.md", "追記", None).unwrap();
     }
 
     #[test]

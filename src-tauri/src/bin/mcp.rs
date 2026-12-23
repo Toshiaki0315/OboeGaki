@@ -266,7 +266,7 @@ impl OboegakiMcp {
 
     #[tool(
         name = "replace_note",
-        description = "ノートの本文を丸ごと差し替える。read_note で得た mtime_ms が要る（その間に変わっていれば断る）/ Replace a note's whole text. Requires the mtime_ms from read_note; refused if the note changed since."
+        description = "ノートの本文を丸ごと差し替える。read_note で得た mtime_ms が要る（その間に変わっていれば断る）。read_note が truncated: true を返した長いノートは差し替えられない / Replace a note's whole text. Requires the mtime_ms from read_note; refused if the note changed since, or if read_note returned it truncated."
     )]
     async fn replace_note(
         &self,
