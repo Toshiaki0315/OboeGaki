@@ -84,6 +84,7 @@ pub async fn folder_rename(
 ) -> CmdResult<String> {
     let vault = Vault::new(&root);
     let before = folder.trim_matches('/').to_string();
+    let _serialized = hold_sync(&state);
     let renamed = vault.rename_folder(&folder, &name)?;
     super::follow_hidden(&root, &before, &renamed); // 隠したまま（24-2）
     after_folder_moved(&state, &vault, &before, &renamed);
@@ -100,6 +101,7 @@ pub async fn folder_move(
 ) -> CmdResult<String> {
     let vault = Vault::new(&root);
     let before = folder.trim_matches('/').to_string();
+    let _serialized = hold_sync(&state);
     let moved = vault.move_folder(&folder, &into)?;
     if moved != before {
         super::follow_hidden(&root, &before, &moved); // 隠したまま（24-2）
@@ -108,8 +110,18 @@ pub async fn folder_move(
     Ok(moved)
 }
 
+/// 全走査の鍵を取る。**動かす前から**索引を合わせ終わるまで持つ — 途中で監視の見直し
+/// （31-8）が走ると、自分で動かしたノートが「外で消えた」と知らされる
+fn hold_sync<'a>(state: &'a tauri::State<'_, WatchState>) -> std::sync::MutexGuard<'a, ()> {
+    state
+        .sync_gate
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// フォルダの名前が変わった・動いたあとの後追い（改名と移動で共通）。
-/// 中のノートの監視イベントを抑え、履歴の置き場を付け替え、索引を同期する
+/// 中のノートの監視イベントを抑え、履歴の置き場を付け替え、索引を同期する。
+/// 呼ぶ側が `hold_sync` の鍵を持っていること
 fn after_folder_moved(
     state: &tauri::State<'_, WatchState>,
     vault: &Vault,
@@ -121,13 +133,7 @@ fn after_folder_moved(
         state.suppressor.mark(path);
     }
     rekey_moved_folder(vault, before, after_path, &moved);
-    let sync_outcome = {
-        let _serialized = state
-            .sync_gate
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        IndexDb::open(&vault.local_dir()).and_then(|mut db| db.sync(vault))
-    };
+    let sync_outcome = IndexDb::open(&vault.local_dir()).and_then(|mut db| db.sync(vault));
     if let Err(error) = sync_outcome {
         eprintln!("索引の更新に失敗した: {error}");
     }

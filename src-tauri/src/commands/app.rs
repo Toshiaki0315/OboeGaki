@@ -77,6 +77,7 @@ pub async fn vault_open(
         app.clone(),
         vault.root().to_path_buf(),
         state.suppressor.clone(),
+        state.sync_gate.clone(),
     ) {
         Ok(active) => {
             *state

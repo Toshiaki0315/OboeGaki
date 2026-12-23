@@ -5,13 +5,18 @@
 // 無視リスト（保存直後 1.5 秒間、そのパスを抑制）で除外する。
 // 変更にどう反応するか（リロード・競合の扱い）はフロント側の判断。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::{CreateKind, ModifyKind, RemoveKind};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::Emitter;
+
+use crate::index_db::IndexDb;
+use crate::vault::Vault;
 
 /// 自分の書き込みを外部変更と取り違えないための無視リスト。
 ///
@@ -99,30 +104,164 @@ pub fn is_relevant(root: &Path, path: &Path) -> bool {
     true
 }
 
+/// 全体を見直す合図になるイベントか（31-8）。
+///
+/// Finder でフォルダの名前を変えると、FSEvents は**フォルダの道だけ**を届け、中の
+/// ノートの道は届けない。取りこぼしの知らせ（need_rescan）も同じく見直しで拾う
+pub fn needs_rescan(root: &Path, event: &Event) -> bool {
+    if event.need_rescan() {
+        return true;
+    }
+    let structural = matches!(
+        event.kind,
+        EventKind::Create(CreateKind::Any | CreateKind::Folder | CreateKind::Other)
+            | EventKind::Remove(RemoveKind::Any | RemoveKind::Folder | RemoveKind::Other)
+            | EventKind::Modify(ModifyKind::Name(_))
+    );
+    structural
+        && event
+            .paths
+            .iter()
+            .any(|path| could_be_folder(root, &event_path(root, path)))
+}
+
+/// 一覧に出るフォルダ（だったかもしれない）道か。もう無い道は種類を確かめられない
+/// ので、ノートの名前でなければフォルダとみなす（外れても見直して何も出ないだけ）
+fn could_be_folder(root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let listed = relative.components().all(|component| match component {
+        std::path::Component::Normal(name) => {
+            !crate::vault::is_skipped(name.to_str().unwrap_or(""))
+        }
+        _ => false,
+    });
+    if relative.as_os_str().is_empty() || !listed {
+        return false;
+    }
+    path.is_dir()
+        || (!path.exists()
+            && !crate::vault::is_markdown(path)
+            && !crate::vault::is_locked_note(path))
+}
+
+/// 索引を差分で見直し、消えたノートの道を返す。何も変わっていなければ None
+pub fn rescan(vault: &Vault, db: &mut IndexDb) -> rusqlite::Result<Option<Vec<PathBuf>>> {
+    let paths = |db: &IndexDb| -> rusqlite::Result<HashSet<String>> {
+        Ok(db.list_notes()?.into_iter().map(|note| note.path).collect())
+    };
+    let before = paths(db)?;
+    let result = db.sync(vault)?;
+    if result.added + result.updated + result.removed == 0 {
+        return Ok(None);
+    }
+    let after = paths(db)?;
+    let mut gone: Vec<PathBuf> = before
+        .difference(&after)
+        .map(|path| vault.root().join(path))
+        .collect();
+    gone.sort();
+    Ok(Some(gone))
+}
+
+/// 続けて届く合図をまとめる間。フォルダの改名は旧と新で 2 つ以上届く
+const RESCAN_QUIET: Duration = Duration::from_millis(500);
+/// 届き続けても、これだけ経ったら一度見直す
+const RESCAN_LONGEST: Duration = Duration::from_secs(5);
+
+/// 合図（`requests`）が静まるのを待って見直す。送り手（監視）が止まれば終わる
+fn rescan_loop(
+    requests: Receiver<()>,
+    root: &Path,
+    suppressor: &Suppressor,
+    gate: &Mutex<()>,
+    report: impl Fn(Report),
+) {
+    while requests.recv().is_ok() {
+        let first = Instant::now();
+        while first.elapsed() < RESCAN_LONGEST && requests.recv_timeout(RESCAN_QUIET).is_ok() {}
+        let vault = Vault::new(root);
+        let outcome = {
+            // 全走査は 1 本ずつ（vault_open・フォルダの改名と同じ鍵）
+            let _serialized = gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            IndexDb::open(&vault.local_dir()).and_then(|mut db| rescan(&vault, &mut db))
+        };
+        match outcome {
+            Ok(None) => {}
+            Ok(Some(gone)) => {
+                // 開いているノートが消えたことは、フロントがこの通知で知る。自分が
+                // 動かした直後のものは除く（単体のイベントと同じ扱い）
+                for path in gone.iter().filter(|path| !suppressor.is_suppressed(path)) {
+                    report(Report::Note(ChangePayload {
+                        path: path.to_string_lossy().into_owned(),
+                        kind: "removed",
+                    }));
+                }
+                report(Report::Index);
+            }
+            Err(error) => eprintln!("フォルダの変化を索引へ反映できなかった: {error}"),
+        }
+    }
+}
+
+/// 監視が見つけたこと
+pub enum Report {
+    /// 1 つのノートが変わった・消えた
+    Note(ChangePayload),
+    /// 索引をまとめて見直した（一覧を引き直す）
+    Index,
+}
+
 #[derive(Clone, serde::Serialize)]
 pub struct ChangePayload {
     pub path: String,
     pub kind: &'static str,
 }
 
-/// vault の再帰監視を開始する。返った watcher を保持している間だけ生きる
-/// （drop で止まるので、新しい vault を開いたら置き換えるだけでよい）。
-///
-/// ここは notify と Tauri イベントの橋渡しだけの薄い層（T3 の例外部分）。
-/// 判定ロジックは is_relevant / Suppressor に置き、そちらをテストする。
+/// vault の再帰監視を開始し、見つけたことを Tauri イベントで流す。返った watcher を
+/// 保持している間だけ生きる（drop で止まるので、新しい vault を開いたら置き換える
+/// だけでよい）。ここは橋渡しだけ（T3 の例外部分）で、中身は `watch` にある
 pub fn start(
     app: tauri::AppHandle,
     root: PathBuf,
     suppressor: Arc<Suppressor>,
+    gate: Arc<Mutex<()>>,
+) -> notify::Result<RecommendedWatcher> {
+    watch(root, suppressor, gate, move |report| {
+        let _ = match report {
+            Report::Note(change) => app.emit("vault-changed", change),
+            Report::Index => app.emit("index-updated", ()),
+        };
+    })
+}
+
+/// 監視の本体。Tauri を知らない
+pub fn watch(
+    root: PathBuf,
+    suppressor: Arc<Suppressor>,
+    gate: Arc<Mutex<()>>,
+    report: impl Fn(Report) + Clone + Send + 'static,
 ) -> notify::Result<RecommendedWatcher> {
     let watch_root = root.clone();
+    let (request_rescan, requests) = channel();
+    {
+        // 見直しは別のスレッドで。監視のコールバックを塞ぐとイベントを取りこぼす
+        let (root, suppressor, report) = (root.clone(), suppressor.clone(), report.clone());
+        std::thread::spawn(move || rescan_loop(requests, &root, &suppressor, &gate, report));
+    }
     // 接続は使い回す（コールバックは単一スレッド）。イベントごとに開き直すと
     // PRAGMA + CREATE TABLE 一式が毎回走り、git checkout や同期クライアントの
     // 一括変更で詰まって FSEvents の取りこぼしにつながる（レビュー 2026-09-04）。
     // 失敗したら捨てて、次のイベントで開き直す
-    let mut connection: Option<crate::index_db::IndexDb> = None;
+    let mut connection: Option<IndexDb> = None;
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
         let Ok(event) = result else { return };
+        if needs_rescan(&root, &event) {
+            let _ = request_rescan.send(());
+        }
         for path in event.paths {
             let path = event_path(&root, &path);
             if !is_relevant(&root, &path) || suppressor.is_suppressed(&path) {
@@ -133,9 +272,9 @@ pub fn start(
             let kind = if path.exists() { "changed" } else { "removed" };
             // 索引はここで直接追従させる（vault_open の全体同期を
             // 待たない）。失敗しても通知は流す — 表示の更新が先
-            let vault = crate::vault::Vault::new(&root);
+            let vault = Vault::new(&root);
             if connection.is_none() {
-                connection = crate::index_db::IndexDb::open(&vault.local_dir()).ok();
+                connection = IndexDb::open(&vault.local_dir()).ok();
             }
             let updated = match connection.as_mut() {
                 Some(db) => {
@@ -151,13 +290,10 @@ pub fn start(
                 eprintln!("外部変更を索引へ反映できなかった: {error}");
                 connection = None; // 壊れた接続を握り続けない
             }
-            let _ = app.emit(
-                "vault-changed",
-                ChangePayload {
-                    path: path.to_string_lossy().into_owned(),
-                    kind,
-                },
-            );
+            report(Report::Note(ChangePayload {
+                path: path.to_string_lossy().into_owned(),
+                kind,
+            }));
         }
     })?;
     watcher.watch(&watch_root, RecursiveMode::Recursive)?;
@@ -241,5 +377,123 @@ mod tests {
         let root = Path::new("/v");
         assert!(is_relevant(root, Path::new("/v/秘密.md.enc")));
         assert!(!is_relevant(root, Path::new("/v/秘密.enc")));
+    }
+
+    // ---------------------------------------------- フォルダごとの変化（31-8）
+
+    use crate::test_support::{blank_note, temp_vault};
+    use notify::event::{DataChange, Flag, RenameMode};
+
+    fn renamed(path: PathBuf) -> Event {
+        Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Any))).add_path(path)
+    }
+
+    #[test]
+    fn test_needs_rescan_フォルダの改名と出現と削除で見直す() {
+        let (root, _vault) = temp_vault();
+        std::fs::create_dir_all(root.path().join("新しい")).unwrap();
+        assert!(needs_rescan(
+            root.path(),
+            &renamed(root.path().join("新しい"))
+        ));
+        // 旧い名前はもう無い。フォルダだったかは確かめられないが、見直せば分かる
+        assert!(needs_rescan(
+            root.path(),
+            &renamed(root.path().join("旧い"))
+        ));
+        let gone =
+            Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(root.path().join("消えた"));
+        assert!(needs_rescan(root.path(), &gone));
+        let made =
+            Event::new(EventKind::Create(CreateKind::Folder)).add_path(root.path().join("新しい"));
+        assert!(needs_rescan(root.path(), &made));
+    }
+
+    #[test]
+    fn test_needs_rescan_ノートや画像や除外フォルダでは見直さない() {
+        let (root, _vault) = temp_vault();
+        blank_note(root.path(), "a.md");
+        std::fs::write(root.path().join("絵.png"), "x").unwrap();
+        std::fs::create_dir_all(root.path().join("attachments")).unwrap();
+        std::fs::create_dir_all(root.path().join("仕事")).unwrap();
+        for name in [
+            "a.md",
+            "消えた.md",
+            "消えた.md.enc",
+            "絵.png",
+            "attachments",
+            ".trash",
+            ".a.md.x.tmp",
+        ] {
+            assert!(
+                !needs_rescan(root.path(), &renamed(root.path().join(name))),
+                "{name}"
+            );
+        }
+        assert!(!needs_rescan(
+            root.path(),
+            &renamed(root.path().to_path_buf())
+        ));
+        assert!(!needs_rescan(
+            root.path(),
+            &renamed(PathBuf::from("/other/仕事"))
+        ));
+        // 中身や印が変わっただけなら見直さない
+        let touched = Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Any)))
+            .add_path(root.path().join("仕事"));
+        assert!(!needs_rescan(root.path(), &touched));
+    }
+
+    #[test]
+    fn test_needs_rescan_取りこぼしの知らせでも見直す() {
+        let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        assert!(needs_rescan(Path::new("/v"), &lost));
+    }
+
+    #[test]
+    fn test_rescan_動いたフォルダの中を載せ直し_消えた道を返す() {
+        let (root, vault) = temp_vault();
+        blank_note(root.path(), "仕事/a.md");
+        let mut db = IndexDb::open(&vault.local_dir()).unwrap();
+        db.sync(&vault).unwrap();
+        assert_eq!(rescan(&vault, &mut db).unwrap(), None); // 変わっていない
+        std::fs::rename(root.path().join("仕事"), root.path().join("案件")).unwrap();
+        let gone = rescan(&vault, &mut db).unwrap();
+        assert_eq!(gone, Some(vec![vault.root().join("仕事/a.md")]));
+        let paths: Vec<_> = db
+            .list_notes()
+            .unwrap()
+            .into_iter()
+            .map(|n| n.path)
+            .collect();
+        assert_eq!(paths, ["案件/a.md"]);
+    }
+
+    #[test]
+    fn test_watch_外でフォルダの名前を変えたら_索引が追いつき知らせが届く() {
+        // 本物の FSEvents で通す（31-8）
+        let (root, vault) = temp_vault();
+        blank_note(root.path(), "仕事/a.md");
+        IndexDb::open(&vault.local_dir())
+            .unwrap()
+            .sync(&vault)
+            .unwrap();
+        let real = root.path().canonicalize().unwrap();
+        let (sender, reports) = channel();
+        let _watcher = watch(
+            real.clone(),
+            Arc::new(Suppressor::default()),
+            Arc::new(Mutex::new(())),
+            move |report| drop(sender.send(report)),
+        )
+        .unwrap();
+        std::fs::rename(real.join("仕事"), real.join("案件")).unwrap();
+        let mut gone = Vec::new();
+        // 見直しが済むと Index が届く。それまでの「消えた」を集める
+        while let Report::Note(change) = reports.recv_timeout(Duration::from_secs(20)).unwrap() {
+            gone.push((change.path, change.kind));
+        }
+        let old = real.join("仕事/a.md").to_string_lossy().into_owned();
+        assert!(gone.contains(&(old, "removed")), "{gone:?}");
     }
 }
