@@ -280,3 +280,17 @@ describe("折りたたみの呼び名（24-5）", () => {
     expect(await documentXml(":::details\n中身\n:::\n")).toContain("詳細");
   });
 });
+
+// 区切り行の `:` は画面と HTML だけに効き、Word には出ていなかった（31-9）
+describe("表の列の揃え（31-9）", () => {
+  test("test_区切り行の揃えが_見出しにも中のセルにも出る", async () => {
+    const xml = await documentXml(
+      "| 左 | 中 | 右 | 無 |\n| :-- | :-: | --: | --- |\n| a | b | c | d |\n",
+    );
+    const cells = (xml.match(/<w:tc>.*?<\/w:tc>/gs) ?? []).map(
+      (cell) => /<w:jc w:val="(\w+)"\/>/.exec(cell)?.[1] ?? null,
+    );
+    const row = ["left", "center", "right", null];
+    expect(cells).toEqual([...row, ...row]);
+  });
+});

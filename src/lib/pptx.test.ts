@@ -669,3 +669,17 @@ describe("書体名の記号（24-5）", () => {
     expect(slide).toContain('typeface="M&lt;ono&gt;"');
   });
 });
+
+// 区切り行の `:` は画面と HTML だけに効き、PowerPoint には出ていなかった（31-9）
+describe("表の列の揃え（31-9）", () => {
+  test("test_区切り行の揃えが_見出しにも中のセルにも出る", async () => {
+    const { slide } = await open(
+      "## A\n\n| 左 | 中 | 右 | 無 |\n| :-- | :-: | --: | --- |\n| a | b | c | d |\n",
+    );
+    const cells = ((await slide(1)).match(/<a:tc>.*?<\/a:tc>/gs) ?? []).map(
+      (cell) => /<a:pPr[^>]* algn="(\w+)"/.exec(cell)?.[1] ?? null,
+    );
+    const row = ["l", "ctr", "r", null];
+    expect(cells).toEqual([...row, ...row]);
+  });
+});

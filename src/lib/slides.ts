@@ -18,6 +18,7 @@
 import { markdown } from "@codemirror/lang-markdown";
 import MarkdownIt from "markdown-it";
 import { Table, TaskList } from "@lezer/markdown";
+import { tableAlign, type TableAlign } from "../markdown/table-align";
 import type { SyntaxNode } from "@lezer/common";
 import { containersOf } from "./container-lines";
 import { DEFAULT_SUMMARY } from "../editor/details-container";
@@ -50,7 +51,8 @@ export type SlideBlock =
   /// 表。区切り行は落とし、セルごとに run で持つ（`\|` は字、`**` は装飾に。
   /// 棚卸し 2026-09-17: 行のまま持って `split("|")` していたので列がずれ、
   /// 記号がそのまま載っていた）
-  | { kind: "table"; rows: Run[][][] };
+  /// aligns は区切り行の `:` で決まる列の揃え（31-9）。どの列にも無ければ持たない
+  | { kind: "table"; rows: Run[][][]; aligns?: TableAlign[] };
 
 /// スライドに載せる画像。**説明も持つ**（CFG-72 の見出しに使う）。
 export type SlideImage = { url: string; alt: string };
@@ -269,7 +271,11 @@ export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
         add(fencedCode(text, node));
         break;
       case "Table":
-        add({ kind: "table", rows: tableRows(text, node) });
+        add({
+          kind: "table",
+          rows: tableRows(text, node),
+          ...columnAligns(text, node),
+        });
         break;
       default:
         break;
@@ -609,6 +615,19 @@ function runsOf(text: string, node: SyntaxNode): Run[] {
   );
   emit(node.to);
   return tidy(runs);
+}
+
+/// 区切り行（表の直下の TableDelimiter）から列の揃えを読む
+function columnAligns(
+  text: string,
+  table: SyntaxNode,
+): { aligns?: TableAlign[] } {
+  const rule = table.getChild("TableDelimiter");
+  if (!rule) return {};
+  const aligns = cellRanges(text, rule.from, rule.to).map((range) =>
+    tableAlign(text.slice(range.from, range.to)),
+  );
+  return aligns.some((align) => align !== null) ? { aligns } : {};
 }
 
 /// 表の行をセルごとの run にする。区切り行（TableDelimiter）は形式の飾りで

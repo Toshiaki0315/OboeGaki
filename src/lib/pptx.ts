@@ -468,13 +468,13 @@ function placeBlocks(
         margin: sheet.sizes.codeMargin,
       });
     } else if (frame.kind === "table" && frame.block.kind === "table") {
-      const cells = frame.block.rows;
+      const { rows: cells, aligns } = frame.block;
       if (cells.length === 0) continue;
       // **見出しの行を塗る**（TASKS 5-2）。1 行目が見出しなのは
       // Markdown の表の決まりで、区切り行は slides.ts が落としている。
       // セルの中身は run ごと（太字・斜体・等幅・色。記号は出さない）
       const rows = cells.map((row, index) =>
-        row.map((cell) => ({
+        row.map((cell, column) => ({
           text: cell.map((run) => ({
             text: run.text,
             options: {
@@ -485,12 +485,15 @@ function placeBlocks(
               ...(run.color ? { color: run.color } : {}),
             },
           })),
-          options:
-            index === 0
+          options: {
+            ...(index === 0
               ? { bold: true, color: "bg1", fill: { color: theme.accent } }
               : index % 2 === 0
                 ? { fill: { color: "bg2" } } // 縞にして行を追いやすく
-                : {},
+                : {}),
+            // 区切り行の `:` で決めた列の揃え（31-9）
+            ...(aligns?.[column] ? { align: aligns[column] } : {}),
+          },
         })),
       );
       page.addTable(rows, {

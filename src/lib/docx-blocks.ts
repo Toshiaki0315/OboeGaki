@@ -77,6 +77,8 @@ type Table = InstanceType<DocxMods["Table"]>;
 type TableRow = InstanceType<DocxMods["TableRow"]>;
 type TableCell = InstanceType<DocxMods["TableCell"]>;
 type HeadingValue = DocxMods["HeadingLevel"][keyof DocxMods["HeadingLevel"]];
+type AlignmentValue =
+  DocxMods["AlignmentType"][keyof DocxMods["AlignmentType"]];
 type DocxRun =
   | InstanceType<DocxMods["TextRun"]>
   | InstanceType<DocxMods["ExternalHyperlink"]>
@@ -106,6 +108,8 @@ export class DocxEmitter {
   // 埋め込みの閉じで外の寄せを忘れ、後ろの段落が寄らなかった（レビュー 2026-09-29）
   private aligns: { kind: "center" | "right"; level: number }[] = [];
   private alignNext: "center" | "right" | undefined;
+  /// いまのセルの列の揃え（31-9）。markdown-it が th / td の style に書く
+  private cellAlign: AlignmentValue | undefined;
   private readonly headingOf: Record<string, HeadingValue>;
 
   constructor(private readonly ctx: DocxContext) {
@@ -192,6 +196,18 @@ export class DocxEmitter {
       );
     }
     return out;
+  }
+
+  /// 区切り行の `:` で決まる列の揃え。印の無い列は決めない（Word の既定に任せる）
+  private cellAlignOf(cell: Token): AlignmentValue | undefined {
+    const { AlignmentType } = this.ctx.mods;
+    const kind = /text-align:\s*(\w+)/.exec(
+      String(cell.attrGet("style") ?? ""),
+    )?.[1];
+    if (kind === "left") return AlignmentType.LEFT;
+    if (kind === "center") return AlignmentType.CENTER;
+    if (kind === "right") return AlignmentType.RIGHT;
+    return undefined;
   }
 
   /// 段落。箇条書きの中なら番号付け、引用・埋め込みの中なら字下げ（引用は左の罫線）
@@ -287,7 +303,12 @@ export class DocxEmitter {
         if (this.inTable) {
           this.inTable.cells.push(
             new TableCell({
-              children: [new Paragraph({ children: await this.runsOf(token) })],
+              children: [
+                new Paragraph({
+                  children: await this.runsOf(token),
+                  alignment: this.cellAlign,
+                }),
+              ],
             }),
           );
         } else {
@@ -348,6 +369,10 @@ export class DocxEmitter {
             },
           }),
         );
+        break;
+      case "th_open":
+      case "td_open":
+        this.cellAlign = this.cellAlignOf(token);
         break;
       case "table_open":
         this.inTable = { rows: [], cells: [] };
