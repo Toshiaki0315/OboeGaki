@@ -7,7 +7,7 @@ use super::{guarded, index_one, CmdError, CmdResult, WatchState};
 use crate::autosave;
 use crate::history;
 use crate::index_db::{IndexDb, SearchHit};
-use crate::vault::{NewNote, Vault};
+use crate::vault::{note_stem, NewNote, Vault};
 use std::path::Path;
 
 /// そのノートが今もあるか（spec §7.5）。
@@ -293,44 +293,56 @@ pub fn note_move(
     Ok(moved.to_string_lossy().into_owned())
 }
 
+/// ノートの名前を変える。旧い題を指すリンクも全ノートで書き換える（ADR-0053）。
+///
+/// **async にしてメインのスレッドで動かさない** — リンク元が多いと書き換えに数秒
+/// かかり、その間ずっと窓が固まった（300 件で約 3.6 秒。31-7）
 #[tauri::command]
-pub fn note_rename(
+pub async fn note_rename(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
     title: String,
 ) -> CmdResult<RenameOutcome> {
     let path = guarded(&root, &path)?;
-    state.suppressor.mark(&path);
-    let renamed = Vault::new(&root).rename(&path, &title)?;
-    state.suppressor.mark(&renamed);
+    let outcome = rename_and_relink(&Vault::new(&root), &path, &title, |touched| {
+        state.suppressor.mark(touched)
+    })?;
     // 隠してあったら隠したまま改名する（見出しに合わせた自動の改名も通る。24-2）
-    super::follow_hidden(&root, &path.to_string_lossy(), &renamed.to_string_lossy());
-    let stem = |p: &Path| {
-        p.file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    };
-    let (old_title, new_title) = (stem(&path), stem(&renamed));
+    super::follow_hidden(&root, &path.to_string_lossy(), &outcome.path);
+    Ok(outcome)
+}
+
+/// 改名と、索引・リンクの後追い。`mark` には触ったファイルを渡す（監視の抑制）。
+/// Tauri を知らないので headless で試せる（T3）
+fn rename_and_relink(
+    vault: &Vault,
+    path: &Path,
+    title: &str,
+    mark: impl Fn(&Path),
+) -> std::io::Result<RenameOutcome> {
+    mark(path);
+    let renamed = vault.rename(path, title)?;
+    mark(&renamed);
+    // 題は索引と同じ取り方で。file_stem だと施錠ノートが `秘密.md` になり、`[[秘密]]` に
+    // 当たらない（31-7）
+    let (old_title, new_title) = (note_stem(path), note_stem(&renamed));
     // 索引: 旧パスを外し、新パスを載せ直す。続けて、旧題名を指している
-    // ノートの `[[リンク]]` を新題名に書き換える（ADR-0053）
-    let vault = Vault::new(&root);
+    // ノートの `[[リンク]]` を新題名に書き換える
     let mut rewritten = 0;
     let mut failed = Vec::new();
     match IndexDb::open(&vault.local_dir()) {
         Ok(mut db) => {
             if let Err(error) = db
-                .remove(&vault, &path)
-                .and_then(|_| db.upsert(&vault, &renamed))
+                .remove(vault, path)
+                .and_then(|_| db.upsert(vault, &renamed))
             {
                 eprintln!("索引の更新に失敗した: {error}");
             }
             if old_title != new_title {
                 let outcome =
-                    crate::link_rewrite::rewrite_links_to(&vault, &mut db, &old_title, &new_title);
-                for written in &outcome.paths {
-                    state.suppressor.mark(written);
-                }
+                    crate::link_rewrite::rewrite_links_to(vault, &mut db, &old_title, &new_title);
+                outcome.paths.iter().for_each(|written| mark(written));
                 rewritten = outcome.rewritten;
                 failed = outcome.failed;
             }
@@ -404,5 +416,26 @@ mod tests {
         assert!(parse_day("2026/09/06").is_none());
         assert!(parse_day("2026-13-40").is_none());
         assert!(parse_day("きのう").is_none());
+    }
+
+    #[test]
+    fn test_施錠ノートを改名しても_指しているリンクが付いてくる() {
+        // 題を file_stem で取ると `秘密.md` になり、`[[秘密]]` に当たらなかった（31-7）
+        let (root, vault) = crate::test_support::temp_vault();
+        let locked = root.path().join("秘密.md.enc");
+        std::fs::write(&locked, "暗号文").unwrap();
+        let linking = root.path().join("a.md");
+        std::fs::write(&linking, "# a\n\n[[秘密]] を見る\n").unwrap();
+        IndexDb::open(&vault.local_dir())
+            .unwrap()
+            .sync(&vault)
+            .unwrap();
+        let outcome = rename_and_relink(&vault, &locked, "極秘", |_| {}).unwrap();
+        assert!(outcome.path.ends_with("極秘.md.enc"), "{}", outcome.path);
+        assert_eq!(outcome.rewritten, 1);
+        assert_eq!(
+            std::fs::read_to_string(&linking).unwrap(),
+            "# a\n\n[[極秘]] を見る\n"
+        );
     }
 }

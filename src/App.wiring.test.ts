@@ -122,6 +122,15 @@ describe("App の配線", () => {
     }
   });
 
+  test("test_リンクを書き換えるノートの改名もメインのスレッドで動かさない（31-7）", () => {
+    // リンク元が 300 件で約 3.6 秒、窓が固まった
+    const text = readFileSync(
+      new URL("../src-tauri/src/commands/notes.rs", import.meta.url),
+      "utf8",
+    );
+    expect(text).toMatch(/pub async fn note_rename\(/);
+  });
+
   test("test_索引の同期を待つフォルダの改名と移動もメインのスレッドで動かさない（24-5）", () => {
     // 同期が走っている間は同期の鍵を待つので、同期のコマンドだと終わるまで窓が固まった
     const text = readFileSync(

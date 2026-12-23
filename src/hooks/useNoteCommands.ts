@@ -370,6 +370,9 @@ export function useNoteCommands(input: NoteCommandsInput) {
     if (heading === null || sanitizeStem(previous ?? stem) !== stem) return;
     if (sanitizeStem(heading) === stem) return;
     renaming.current = true;
+    // リンク元が多いと改名は数秒かかり、その間も打てる。自動保存が旧パスに書いて
+    // 旧ファイルを蘇らせないよう、書き先を付け替えるまで止める（31-7）
+    const release = sync.holdSaves();
     try {
       const outcome = await renameNote(vaultRoot, currentPath, heading);
       const renamed = outcome.path;
@@ -379,6 +382,7 @@ export function useNoteCommands(input: NoteCommandsInput) {
       // 予約の書き先と今のパスだけ付け替える
       noteMoved(currentPath, renamed);
       sync.renamed(currentPath, renamed);
+      release();
       // 往復の間に別のノートが表示されていたら、選択を戻さない。戻すとエディタは
       // 別のノートの本文のまま選択だけ A' になり、次の打鍵でその本文が A' に
       // 保存されて A の中身が消える（21-11 / 21-12）
@@ -393,6 +397,7 @@ export function useNoteCommands(input: NoteCommandsInput) {
     } catch (error) {
       status(failureText("見出しに合わせて改名", error));
     } finally {
+      release(); // 解いたあとなら何もしない
       renaming.current = false;
     }
   }

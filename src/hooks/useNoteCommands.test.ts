@@ -110,6 +110,54 @@ describe("useNoteCommands: 見出しに合わせた改名（21-11）", () => {
     expect(base.sync.renamed).toHaveBeenCalledWith("/v/旧.md", "/v/新.md");
   });
 
+  test("test_追従の改名の間は保存を止め_書き先を付け替えてから解く（31-7）", async () => {
+    // 改名は長いと数秒かかる。間に打った字の自動保存が旧パスに書くと旧ファイルが蘇る
+    const order: string[] = [];
+    mocked.renameNote.mockImplementation(async () => {
+      order.push("rename");
+      return { path: "/v/新.md", rewritten: 0, failed: [] };
+    });
+    const sync = port();
+    vi.mocked(sync.holdSaves).mockImplementation(() => {
+      order.push("hold");
+      return () => void order.push("release");
+    });
+    vi.mocked(sync.renamed).mockImplementation(() => void order.push("moved"));
+    mocked.readNote.mockResolvedValue("# 旧\n本文\n");
+    const base = input({
+      currentPath: "/v/旧.md",
+      editorText: () => "# 新\n本文\n",
+      sync,
+    });
+    const { result, rerender } = renderHook(
+      (props: NoteCommandsInput) => useNoteCommands(props),
+      { initialProps: base },
+    );
+    await act(() => result.current.openNote("/v/旧.md"));
+    await act(async () => rerender({ ...base, savedAt: 1 }));
+    expect(order.slice(0, 4)).toEqual(["hold", "rename", "moved", "release"]);
+  });
+
+  test("test_追従の改名に失敗しても_止めた保存を解く（31-7）", async () => {
+    mocked.renameNote.mockRejectedValue("失敗");
+    const release = vi.fn();
+    const sync = port();
+    vi.mocked(sync.holdSaves).mockReturnValue(release);
+    mocked.readNote.mockResolvedValue("# 旧\n本文\n");
+    const base = input({
+      currentPath: "/v/旧.md",
+      editorText: () => "# 新\n本文\n",
+      sync,
+    });
+    const { result, rerender } = renderHook(
+      (props: NoteCommandsInput) => useNoteCommands(props),
+      { initialProps: base },
+    );
+    await act(() => result.current.openNote("/v/旧.md"));
+    await act(async () => rerender({ ...base, savedAt: 1 }));
+    expect(release).toHaveBeenCalled();
+  });
+
   test("test_B_を押した保存が追従を起動し_B_が先に開いても_選択を戻さない（実機の順序。21-12）", async () => {
     let finishRename: (outcome: {
       path: string;

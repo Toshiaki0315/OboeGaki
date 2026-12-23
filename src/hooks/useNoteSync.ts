@@ -201,15 +201,17 @@ export function useNoteSync({
     const promise = new Promise<void>((resolve) => {
       release = resolve;
     });
-    held.current = { promise, release };
+    const mine = { promise, release };
+    held.current = mine;
     return () => {
-      if (!held.current) return;
-      const { release: done } = held.current;
+      // 自分が始めた止めだけを解く。2 度目の呼び出しが、間に始まった別の操作の
+      // 止めを解かないように（31-7）
+      if (held.current !== mine) return;
       held.current = null;
       const schedule = pendingSchedule.current;
       pendingSchedule.current = null;
       schedule?.();
-      done();
+      release();
     };
   }
 

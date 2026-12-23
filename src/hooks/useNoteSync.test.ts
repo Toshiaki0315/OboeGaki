@@ -858,3 +858,20 @@ describe("useNoteSync: 本文は、そのノートを開いているときだけ
     });
   });
 });
+
+describe("useNoteSync: 保存の止めは、始めた人だけが解ける（31-7）", () => {
+  test("test_解いたあとにもう一度呼んでも_別の操作の止めは解けない", async () => {
+    const { result } = renderHook(() => useNoteSync(input()));
+    const first = result.current.holdSaves();
+    first();
+    const second = result.current.holdSaves();
+    first(); // finally の念押し
+    let flushed = false;
+    void result.current.flush().then(() => (flushed = true));
+    await tick(0);
+    expect(flushed).toBe(false);
+    second();
+    await tick(0);
+    expect(flushed).toBe(true);
+  });
+});
