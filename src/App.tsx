@@ -1088,16 +1088,25 @@ function App() {
   }
 
   /// 施錠する（13-3）。**書き切ってから鍵を消し**、開いている施錠ノートを閉じる —
-  /// 先に鍵を消すと、打ちかけのぶんを書けずに失う
-  async function lockNow() {
+  /// 先に鍵を消すと、打ちかけのぶんを書けずに失う。
+  /// 開いている施錠ノートに書けていない字があれば見送って false を返す（31-10）—
+  /// 平文は退避しないので、鍵を消して閉じるとその字がどこにも残らない
+  async function lockNow(): Promise<boolean> {
     await sync.flush();
+    const open = currentPathRef.current;
+    if (open && isLockedPath(open) && sync.hasUnsaved()) {
+      setStatus(
+        "保存できていない字があるので、施錠を見送りました（施錠すると消えます）",
+      );
+      return false;
+    }
     await lockForget();
     setUnlocked(false);
-    const open = currentPathRef.current;
     if (open && isLockedPath(open)) noteCommands.closeNote();
     // 横に出した施錠ノートも閉じる（平文を画面に残さない）
     if (reference && isLockedPath(reference.path)) closeReference();
     setStatus("施錠しました");
+    return true;
   }
 
   /// 開いているノートを施錠する（13-5）。解錠していればそのまま、していなければ
@@ -1128,8 +1137,11 @@ function App() {
   /// 施錠して、施錠したノートを開き直す。password は解錠していないときだけ
   async function lockPath(path: string, password?: string) {
     if (!vaultRoot) return;
-    await sync.flush();
-    const locked = await noteLock(vaultRoot, path, password);
+    // 改名と同じ手順で動かす。間に打った字の自動保存が旧パスに書くと、平文の `.md` が
+    // 蘇る（31-10）
+    const locked = await noteCommands.relocate(path, () =>
+      noteLock(vaultRoot, path, password),
+    );
     setUnlocked(true);
     closeDialog();
     await refresh();
@@ -1149,9 +1161,10 @@ function App() {
       { title: APP_NAME, kind: "warning" },
     );
     if (!ok) return;
-    await sync.flush();
     try {
-      const plain = await noteUnlock(vaultRoot, currentPath);
+      const plain = await noteCommands.relocate(currentPath, () =>
+        noteUnlock(vaultRoot, currentPath),
+      );
       await refresh();
       await openNote(plain);
       setStatus("施錠を外しました");
@@ -1163,8 +1176,10 @@ function App() {
   /// 施錠のパスワードを変える（13-5）
   async function changeLockPassword(next: string, current: string) {
     if (!vaultRoot) return;
-    await sync.flush();
-    const count = await lockChangePassword(vaultRoot, current, next);
+    // 書き直しの間に古い鍵で保存すると、そのノートだけ新しい鍵で開けなくなる（31-10）
+    const count = await noteCommands.whileHeld(() =>
+      lockChangePassword(vaultRoot, current, next),
+    );
     setUnlocked(true);
     closeDialog();
     setStatus(
@@ -1195,7 +1210,7 @@ function App() {
   useAutoLock({
     unlocked,
     minutes: AUTO_LOCK_MINUTES,
-    onLock: () => void lockNow(),
+    onLock: lockNow,
   });
 
   /// Qiita への投稿の小窓を開く（14-5 / ADR-0063）。未保存分を書き切ってから送る形を

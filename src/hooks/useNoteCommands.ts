@@ -611,6 +611,7 @@ export function useNoteCommands(input: NoteCommandsInput) {
     clearDoc,
     adopt,
     rewriteNotes,
+    whileHeld,
     create,
     fromTemplate,
     daily,

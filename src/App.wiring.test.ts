@@ -96,6 +96,25 @@ describe("App の配線", () => {
     expect(capability.permissions).toContain("core:window:allow-destroy");
   });
 
+  test("test_施錠と解除は_保存を止めて動かし_書けていない字があれば施錠しない（31-10）", () => {
+    const bodyOf = (name: string) => {
+      const start = source.indexOf(`async function ${name}(`);
+      expect(start, name).toBeGreaterThan(-1);
+      return source.slice(start, source.indexOf("\n  }\n", start));
+    };
+    // 動かす間に打った字の自動保存が旧パスに書くと、平文の `.md` が蘇る
+    expect(bodyOf("lockPath")).toContain("noteCommands.relocate(");
+    expect(bodyOf("unlockCurrent")).toContain("noteCommands.relocate(");
+    // 鍵を替える間に古い鍵で書くと、そのノートだけ開けなくなる
+    expect(bodyOf("changeLockPassword")).toContain("noteCommands.whileHeld(");
+    // 施錠ノートは平文を退避しないので、書けないまま閉じると打った字が消える
+    const now = bodyOf("lockNow");
+    expect(now.indexOf("sync.hasUnsaved()")).toBeGreaterThan(-1);
+    expect(now.indexOf("sync.hasUnsaved()")).toBeLessThan(
+      now.indexOf("lockForget()"),
+    );
+  });
+
   test("test_開いているノートを動かす入口は_すべて_relocate_を通す（24-1）", () => {
     // フォルダの改名・移動は以前、動かした**後**に書き切っていて、待っていた保存が
     // 旧フォルダに書いた。一覧へのドロップも止めも付け替えもしていなかった

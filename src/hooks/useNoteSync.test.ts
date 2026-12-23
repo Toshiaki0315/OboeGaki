@@ -875,3 +875,17 @@ describe("useNoteSync: 保存の止めは、始めた人だけが解ける（31-
     expect(flushed).toBe(true);
   });
 });
+
+describe("useNoteSync: 書き切れなかった字が残っているか（31-10）", () => {
+  test("test_書けなければ残っている_書けたら残っていない", async () => {
+    mocked.writeNote.mockRejectedValue(new Error("ディスクがいっぱい"));
+    const { result } = renderHook(() => useNoteSync(input()));
+    expect(result.current.hasUnsaved()).toBe(false);
+    act(() => result.current.noteChanged(() => "打った字"));
+    await act(() => result.current.flush());
+    expect(result.current.hasUnsaved()).toBe(true);
+    mocked.writeNote.mockResolvedValue(undefined);
+    await act(() => result.current.flush()); // 書き切りで試し直す
+    expect(result.current.hasUnsaved()).toBe(false);
+  });
+});

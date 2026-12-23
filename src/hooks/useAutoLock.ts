@@ -17,7 +17,8 @@ export function useAutoLock({
 }: {
   unlocked: boolean;
   minutes: number;
-  onLock: () => void;
+  /// 見送ったら false を返す（次の見回りでまた頼む）
+  onLock: () => Promise<boolean>;
 }) {
   const lastActive = useRef(Date.now());
   const latest = useLatest({ minutes, onLock });
@@ -37,7 +38,13 @@ export function useAutoLock({
       const idle = Date.now() - lastActive.current;
       if (idle >= latest.current.minutes * 60_000) {
         fired = true;
-        latest.current.onLock();
+        // 見送られたら（書けていない字がある。31-10）、触られなくても頼み直す
+        latest.current.onLock().then(
+          (locked) => {
+            if (!locked) fired = false;
+          },
+          () => (fired = false),
+        );
       }
     };
     const onVisible = () => {

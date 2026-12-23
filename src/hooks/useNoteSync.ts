@@ -227,6 +227,9 @@ export function useNoteSync({
       await retry();
     }
   };
+  /// 書き切ったあとも、まだ保存できていない字が残っているか（保存の失敗・競合の答え
+  /// 待ち）。施錠ノートは平文を退避しないので、閉じる前にこれで確かめる（31-10）
+  const hasUnsaved = () => dirty.current;
   /// アプリを終える前（メニューの「終了」。24-1）。書き切り、それでも書けて
   /// いなければ**退避を書き終えるまで**待つ — 保存の失敗で投げる退避は待たない
   /// ので、そのまま終えると打った字がどこにも残らない
@@ -524,6 +527,7 @@ export function useNoteSync({
     flush,
     prepareToQuit,
     holdSaves,
+    hasUnsaved,
     cancel,
     dropPending,
     markOpened,
