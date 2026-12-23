@@ -64,7 +64,9 @@ fn main() {
         ("検索基盤", "trigram・多数ヒット"),
         ("キラウェア火山", "trigram・希少ヒット"),
         ("存在しない語です", "trigram・ヒットなし"),
-        ("会議", "LIKE フォールバック"),
+        ("会議", "LIKE・多数ヒット"),
+        ("火山", "LIKE・本文の奥に希少ヒット"),
+        ("皆無", "LIKE・ヒットなし"),
     ];
     let mut worst: u128 = 0;
     for (query, label) in queries {

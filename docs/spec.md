@@ -668,6 +668,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
 - SQLite 3.34+ の **`tokenize='trigram'`** を使う。3 文字ずつの重なりウィンドウで索引するため、日本語の部分一致が形態素解析なしで動く。macOS の Python 同梱 SQLite は 3.43+ なので利用可。
 - **`trigram` の制約: 2 文字以下のクエリはヒットしない**（「人事」「経費」等）。
   → **対策**: クエリ長が 3 未満、または CJK を含む短いクエリのときは FTS を使わず `notes.title/preview` への `LIKE '%q%'` にフォールバックする。ハイブリッド戦略を `index_db.search()` の内部で自動切替する。
+  → **追記（2026-12-24、TASKS 31-10）**: LIKE は**本文も**見る。preview は冒頭 200 字だけなので、奥にある「経費」が黙って漏れていた。表を頭から舐めるが、5,000 ノートで最悪 8ms（1 ノート約 4,000 字でも 76ms）で、基準の 200ms に収まる（docs/bench.md）。
 - 英数字は trigram でも動くが、単語境界を無視するので精度が落ちる。**英数字のみのクエリは `unicode61` の第 2 インデックスに回す**構成も可（v1.1。v1 は trigram 単独 + LIKE フォールバックで十分）。
 
 **起動時の同期処理**:

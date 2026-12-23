@@ -8,7 +8,7 @@
 //   - tokenize='trigram'。3 文字ずつの重なりで索引するため、日本語の
 //     部分一致が形態素解析なしで動く
 //   - trigram は 2 文字以下のクエリにヒットしない（「人事」「経費」等）ので、
-//     3 文字未満は notes.title/preview/path への LIKE にフォールバックする
+//     3 文字未満は題・本文・パスへの LIKE にフォールバックする
 //   - パス（フォルダ名）も検索対象。「日記」フォルダのノートは「日記」で
 //     見つかるべき（実機フィードバック 2026-09-03）
 //
@@ -748,21 +748,29 @@ impl IndexDb {
             bound.push(Box::new(SEARCH_LIMIT as i64));
             self.hits(&sql, bound)
         } else {
-            // trigram は 2 文字以下にヒットしないので LIKE に切り替える
-            let escaped = like_escape(&parsed.text);
-            let like = format!("%{escaped}%");
+            // trigram は 2 文字以下にヒットしないので LIKE に切り替える。本文も見る —
+            // 「人事」「経費」のような 2 文字の語は日本語では普通の検索で、冒頭だけ
+            // 見ていると奥にあるものが黙って漏れた（31-10）。表を頭から舐めるが、
+            // 実測は docs/bench.md。題に当たったものを先に出し、冒頭に無い語は
+            // 当たった所を見せる（lower は LIKE と同じく英字だけを寄せる）
+            let like = format!("%{}%", like_escape(&parsed.text));
             let sql = format!(
-                "SELECT path, title, preview FROM notes
-                 WHERE (title LIKE ? ESCAPE '\\'
-                     OR preview LIKE ? ESCAPE '\\'
-                     OR path LIKE ? ESCAPE '\\'){filters}
-                 ORDER BY title LIMIT ?"
+                "SELECT notes.path, notes.title,
+                        CASE WHEN notes.preview LIKE ?1 ESCAPE '\\'
+                               OR instr(lower(notes_fts.body), lower(?2)) = 0
+                             THEN notes.preview
+                             ELSE '…' || replace(substr(notes_fts.body,
+                                    max(1, instr(lower(notes_fts.body), lower(?2)) - 20), 60),
+                                    char(10), ' ') || '…'
+                        END
+                 FROM notes_fts CROSS JOIN notes ON notes.path = notes_fts.path
+                 WHERE (notes.title LIKE ?1 ESCAPE '\\'
+                     OR notes_fts.body LIKE ?1 ESCAPE '\\'
+                     OR notes.path LIKE ?1 ESCAPE '\\'){filters}
+                 ORDER BY notes.title LIKE ?1 ESCAPE '\\' DESC, notes.title LIMIT ?"
             );
-            let mut bound: Vec<Box<dyn rusqlite::ToSql>> = vec![
-                Box::new(like.clone()),
-                Box::new(like.clone()),
-                Box::new(like),
-            ];
+            let mut bound: Vec<Box<dyn rusqlite::ToSql>> =
+                vec![Box::new(like), Box::new(parsed.text.clone())];
             bound.extend(params);
             bound.push(Box::new(SEARCH_LIMIT as i64));
             self.hits(&sql, bound)
@@ -1477,6 +1485,28 @@ mod tests {
             ["a.md"]
         );
         assert!(paths(&db.search("記録 before:-262143-01-01").unwrap()).is_empty());
+    }
+
+    #[test]
+    fn test_search_2文字でも本文の奥に当たり_当たった所を見せる() {
+        // 冒頭 200 字のプレビューしか見ておらず、奥にある「経費」は出なかった（31-10）
+        let (root, vault) = temp_vault();
+        let long = format!("# 記録\n\n{}\n\n出張の経費を申請する\n", "あ".repeat(500));
+        note(root.path(), "記録.md", &long);
+        note(root.path(), "経費.md", "# 経費\n\n表\n");
+        note(root.path(), "無関係.md", "# 無関係\n");
+        let mut db = IndexDb::open(&vault.local_dir()).unwrap();
+        db.sync(&vault).unwrap();
+        let hits = db.search("経費").unwrap();
+        let paths: Vec<_> = hits.iter().map(|hit| hit.path.as_str()).collect();
+        assert_eq!(paths, ["経費.md", "記録.md"]); // 題に当たったものが先
+        assert!(
+            hits[1].snippet.contains("出張の経費を申請する"),
+            "{}",
+            hits[1].snippet
+        );
+        // LIKE の記号は字として探す
+        assert!(db.search("%").unwrap().is_empty());
     }
 
     #[test]
