@@ -43,7 +43,7 @@ function input(over: Partial<ExportInput> = {}): ExportInput {
     settings: DEFAULT_SETTINGS,
     pptxSettings: DEFAULT_PPTX_SETTINGS,
     diagramTheme: "light",
-    flush: vi.fn(async () => {}),
+    settle: vi.fn(async () => true),
     resolveEmbeds: vi.fn(async () => new Map()),
     onStatus: vi.fn(),
     refreshLists: vi.fn(async () => {}),
@@ -66,7 +66,7 @@ describe("useExport", () => {
     const given = input();
     const { result } = renderHook(() => useExport(given));
     await act(() => result.current.handleExport());
-    expect(given.flush).toHaveBeenCalled(); // 保存前の本文を書き出さない
+    expect(given.settle).toHaveBeenCalled(); // 保存前の本文を書き出さない
     expect(mocked.saveTo).toHaveBeenCalledWith(
       expect.objectContaining({ defaultPath: "題.html" }),
     );
@@ -84,7 +84,7 @@ describe("useExport", () => {
     const given = input();
     const { result } = renderHook(() => useExport(given));
     await act(() => result.current.handleExportQiita());
-    expect(given.flush).toHaveBeenCalled();
+    expect(given.settle).toHaveBeenCalled();
     expect(mocked.saveTo).toHaveBeenCalledWith(
       expect.objectContaining({ defaultPath: "題.md" }),
     );
@@ -199,5 +199,25 @@ describe("useExport: 名前に & を含む画像（31-10）", () => {
     await act(() => result.current.handleExport());
     const [, html] = mocked.exportWrite.mock.calls[0];
     expect(html).toContain('<img src="data:image/png;base64,AA=="');
+  });
+});
+
+describe("useExport: 保存できていない字があるとき（32-1）", () => {
+  test.each([
+    ["HTML", "handleExport"],
+    ["Word", "handleExportDocx"],
+    ["PowerPoint", "handleExportPptx"],
+    ["Qiita", "handleExportQiita"],
+    ["印刷", "handlePrint"],
+  ] as const)("test_%s は古い本文を出さずに見送る", async (_name, handler) => {
+    const given = input({ settle: vi.fn(async () => false) });
+    const { result } = renderHook(() => useExport(given));
+    await act(async () => {
+      await result.current[handler]();
+    });
+    expect(mocked.readNote).not.toHaveBeenCalled();
+    expect(given.onStatus).toHaveBeenLastCalledWith(
+      expect.stringContaining("保存できていない字がある"),
+    );
   });
 });

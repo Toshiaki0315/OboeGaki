@@ -7,8 +7,14 @@ import { useEffect } from "react";
 import { onMainWindowCloseRequested } from "../lib/ipc";
 import { useLatest } from "./useLatest";
 
-export function useSaveOnLeave(flush: () => Promise<void>): void {
+/// `mayClose` は窓を閉じる前に呼び、false なら閉じない（書けも退避もできない字が
+/// あって、閉じないと答えたとき。32-1）
+export function useSaveOnLeave(
+  flush: () => Promise<void>,
+  mayClose: () => Promise<boolean>,
+): void {
   const latest = useLatest(flush);
+  const latestMayClose = useLatest(mayClose);
   useEffect(() => {
     // 失敗は保存の側が知らせと退避で扱う。ここで止めない
     const save = () => latest.current().catch(() => {});
@@ -18,12 +24,15 @@ export function useSaveOnLeave(flush: () => Promise<void>): void {
     };
     window.addEventListener("blur", onBlur);
     document.addEventListener("visibilitychange", onVisibility);
-    // 閉じるのは書き終えてから（Tauri が Promise を待つ）
-    const stop = onMainWindowCloseRequested(save);
+    // 閉じるのは書き終えてから（Tauri が Promise を待つ）。確かめるのに失敗したら
+    // 閉じる — 閉じられない窓にしない
+    const stop = onMainWindowCloseRequested(() =>
+      latestMayClose.current().catch(() => true),
+    );
     return () => {
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVisibility);
       stop();
     };
-  }, [latest]);
+  }, [latest, latestMayClose]);
 }

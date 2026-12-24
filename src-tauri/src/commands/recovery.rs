@@ -45,6 +45,15 @@ pub fn recovery_move(
         .map_err(CmdError::from)
 }
 
+/// 退避を脇へ置く（保存できないまま別のノートへ移るとき。32-1）
+#[tauri::command]
+pub fn recovery_park(app: tauri::AppHandle, root: String, path: String) -> CmdResult<()> {
+    let path = guarded(&root, &path)?;
+    crate::recovery::park(&recovery_dir(&app, &root)?, &path)
+        .map(|_| ())
+        .map_err(CmdError::from)
+}
+
 /// 保存できたので退避を捨てる。
 #[tauri::command]
 pub fn recovery_discard(app: tauri::AppHandle, root: String, path: String) -> CmdResult<()> {
@@ -104,7 +113,7 @@ pub fn restore_pending(vault: &Vault, dir: &Path) -> Vec<PathBuf> {
             .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
         match vault.restore_stash(source, &stashed.text, &stamp) {
             Ok(path) => {
-                crate::recovery::discard(dir, source);
+                crate::recovery::discard_stashed(&stashed);
                 restored.push(path);
             }
             Err(error) => eprintln!("退避を復元できなかった（{}）: {error}", stashed.source),
@@ -145,5 +154,19 @@ mod tests {
         let left = crate::recovery::pending(dir.path());
         assert_eq!(left.len(), 1, "失敗した退避が消えている");
         assert_eq!(left[0].source, outside.to_string_lossy());
+    }
+
+    /// 脇へ置いた退避（32-1）も復元し、済んだものは捨てる（毎回勧めない）
+    #[test]
+    fn test_restore_pending_脇へ置いた退避も復元して捨てる() {
+        let (root, vault) = temp_vault();
+        let dir = tempfile::TempDir::new().unwrap();
+        let note = root.path().join("a.md");
+        crate::recovery::stash(dir.path(), &note, "移る前の字").unwrap();
+        crate::recovery::park(dir.path(), &note).unwrap();
+        crate::recovery::stash(dir.path(), &note, "あとの字").unwrap();
+
+        assert_eq!(restore_pending(&vault, dir.path()).len(), 2);
+        assert!(crate::recovery::pending(dir.path()).is_empty());
     }
 }

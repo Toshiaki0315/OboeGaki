@@ -49,6 +49,9 @@ function fakeStorage(): Storage {
 function port(): NoteSyncPort {
   return {
     flush: vi.fn(async () => {}),
+    settle: vi.fn(async () => true),
+    secure: vi.fn(async () => true),
+    park: vi.fn(async () => {}),
     markOpened: vi.fn(),
     dropPending: vi.fn(),
     adopt: vi.fn(),
@@ -547,7 +550,7 @@ describe("useNoteCommands", () => {
     const given = input();
     const { result } = renderHook(() => useNoteCommands(given));
     await act(() => result.current.openNote("/v/a.md", 3));
-    expect(given.sync.flush).toHaveBeenCalled();
+    expect(given.sync.settle).toHaveBeenCalled();
     expect(result.current.doc).toBe("# 題\n本文\n");
     expect(result.current.initialCursor).toBe(3);
     expect(result.current.editorSession).toBe(1);
@@ -714,8 +717,8 @@ describe("useNoteCommands: 開いているノートを動かす（24-1）", () =
       });
     });
     expect(moved).toBe("/v/新/a.md");
-    expect(given.sync.flush).toHaveBeenCalled();
-    expect(order(given.sync.flush)).toBeLessThan(order(given.sync.holdSaves));
+    expect(given.sync.settle).toHaveBeenCalled();
+    expect(order(given.sync.settle)).toBeLessThan(order(given.sync.holdSaves));
     expect(given.sync.renamed).toHaveBeenCalledWith("/v/旧/a.md", "/v/新/a.md");
   });
 
@@ -823,5 +826,69 @@ describe("useNoteCommands: 開いているノートの書き換え（31-2）", (
       ).rejects.toThrow("だめ");
     });
     expect(release).toHaveBeenCalled();
+  });
+});
+
+describe("useNoteCommands: 保存できていない字があるとき（32-1）", () => {
+  function stuck(over: Partial<NoteSyncPort> = {}): NoteSyncPort {
+    return { ...port(), settle: vi.fn(async () => false), ...over };
+  }
+
+  test("test_続けないと答えたら_切り替えずに知らせる", async () => {
+    mocked.confirmDialog.mockResolvedValue(false);
+    const given = input({ currentPath: "/v/a.md", sync: stuck() });
+    const { result } = renderHook(() => useNoteCommands(given));
+    await act(() => result.current.openNote("/v/b.md"));
+    expect(mocked.confirmDialog).toHaveBeenCalledTimes(1);
+    expect(mocked.confirmDialog.mock.calls[0][0]).toContain("「a」");
+    expect(mocked.readNote).not.toHaveBeenCalled();
+    expect(given.selectNote).not.toHaveBeenCalled();
+    expect(given.sync.park).not.toHaveBeenCalled();
+    expect(given.onStatus).toHaveBeenLastCalledWith(
+      expect.stringContaining("保存できていない字がある"),
+    );
+  });
+
+  test("test_続けると答えたら_退避を脇に置いてから切り替える", async () => {
+    const order: string[] = [];
+    mocked.confirmDialog.mockResolvedValue(true);
+    const sync = stuck({
+      park: vi.fn(async () => void order.push("park")),
+      markOpened: vi.fn(() => void order.push("opened")),
+    });
+    const given = input({ currentPath: "/v/a.md", sync });
+    const { result } = renderHook(() => useNoteCommands(given));
+    await act(() => result.current.openNote("/v/b.md"));
+    expect(given.selectNote).toHaveBeenCalledWith("/v/b.md");
+    expect(order).toEqual(["park", "opened"]);
+  });
+
+  test("test_退避できていなければ_消えると言って聞く", async () => {
+    mocked.confirmDialog.mockResolvedValue(false);
+    const sync = stuck({ secure: vi.fn(async () => false) });
+    const given = input({ currentPath: "/v/秘密.md.enc", sync });
+    const { result } = renderHook(() => useNoteCommands(given));
+    await act(() => result.current.openNote("/v/b.md"));
+    expect(mocked.confirmDialog.mock.calls[0][0]).toContain("消えます");
+  });
+
+  test("test_改名は見送る（本文を読み直すので_打った字が消える）", async () => {
+    const given = input({ currentPath: "/v/a.md", sync: stuck() });
+    const { result } = renderHook(() => useNoteCommands(given));
+    await act(() => result.current.rename("新"));
+    expect(mocked.renameNote).not.toHaveBeenCalled();
+    expect(given.onStatus).toHaveBeenLastCalledWith(
+      expect.stringContaining("保存できていない字がある"),
+    );
+  });
+
+  test("test_フォルダへ移すのも見送る", async () => {
+    const given = input({ currentPath: "/v/a.md", sync: stuck() });
+    const { result } = renderHook(() => useNoteCommands(given));
+    await act(() => result.current.moveTo("/v/a.md", "仕事"));
+    expect(mocked.moveNote).not.toHaveBeenCalled();
+    expect(given.onStatus).toHaveBeenLastCalledWith(
+      "保存できていない字があるので、見送りました",
+    );
   });
 });

@@ -35,10 +35,17 @@ import {
 import { renameStatusText } from "../lib/rename-status";
 import { failureText } from "../lib/run-command";
 import { trashLabel } from "../lib/trash-label";
+import { heldBackText, leaveQuestion, UnsavedError } from "../lib/unsaved";
 import { useLatest } from "./useLatest";
 
 export type NoteSyncPort = {
   flush: () => Promise<void>;
+  /// 書き切って、書き切れたかを返す（32-1）
+  settle: () => Promise<boolean>;
+  /// 書けていない字を退避に残す。残せたら true
+  secure: () => Promise<boolean>;
+  /// 退避を脇へ置く（書けないままノートを離れるとき）
+  park: () => Promise<void>;
   markOpened: (opened: { path: string; text: string }) => void;
   dropPending: () => void;
   /// 予約を捨てて差し替える。表示しているノートの本文でなければ何もしない（31-2）
@@ -123,6 +130,21 @@ export function useNoteCommands(input: NoteCommandsInput) {
   }
   const status = (text: string) => latest.current.onStatus(text);
 
+  /// 今のノートを離れてよいか（32-1）。書き切れていれば聞かない。書けない字が
+  /// あれば、どうなるかを言って聞く — 閉じ込めはしない（保存できない場所に開いた
+  /// ノートから出られなくなる）。離れるときは `sync.park()` を呼ぶこと
+  async function mayLeave(): Promise<"saved" | "unsaved" | "stay"> {
+    const { currentPath, sync } = latest.current;
+    if (await sync.settle()) return "saved";
+    const kept = await sync.secure();
+    const name = currentPath ? noteStem(currentPath) : "";
+    const ok = await confirmDialog(leaveQuestion(name, kept), {
+      title: APP_NAME,
+      kind: "warning",
+    });
+    return ok ? "unsaved" : "stay";
+  }
+
   async function openNote(given: string, cursor: number | null = null) {
     const { vaultRoot, sync, selectNote } = latest.current;
     if (!vaultRoot) return;
@@ -131,7 +153,12 @@ export function useNoteCommands(input: NoteCommandsInput) {
     const requested = nfcUnder(vaultRoot, given);
     const mine = ++opening.current;
     const renamesAtStart = renameCount.current;
-    await sync.flush(); // 前のノートの未保存分を書き切ってから切り替える
+    // 前のノートの未保存分を書き切ってから切り替える。書けなければ聞く（32-1）
+    const leave = await mayLeave();
+    if (leave === "stay") {
+      status(heldBackText("開くの"));
+      return;
+    }
     let text: string | null = null;
     let failure: unknown = null;
     try {
@@ -162,6 +189,10 @@ export function useNoteCommands(input: NoteCommandsInput) {
       // 一覧と実体がずれている（外で消された等）。無反応に見せない
       status(`開けませんでした: ${String(failure)}`);
       return;
+    }
+    if (leave === "unsaved") {
+      await sync.park();
+      if (mine !== opening.current) return;
     }
     shown.current = path;
     selectNote(path);
@@ -296,7 +327,13 @@ export function useNoteCommands(input: NoteCommandsInput) {
     // 押したら、後から解決した改名側が選択と本文を上書きしない（21-5）
     const mine = ++opening.current;
     const flushed = latest.current.editorText();
-    await sync.flush(); // 未保存分を旧パスへ書き切ってから動かす
+    // 未保存分を旧パスへ書き切ってから動かす。書けなければ見送る — このあとファイルを
+    // 読み直して差し替えるので、書けていない字が消える（32-1）
+    if (!(await sync.settle())) {
+      renaming.current = false;
+      status(heldBackText("改名"));
+      return;
+    }
     // 往復の間に打った字の自動保存は、書き先が確定するまで止める（発火すると
     // 消したはずの旧パスへ書いて旧ファイルが蘇る。21-7）
     const release = sync.holdSaves();
@@ -574,7 +611,9 @@ export function useNoteCommands(input: NoteCommandsInput) {
       noteMoved(path, moved); // 走っている開き直しが動いた先で開けるように
       return moved;
     }
-    await sync.flush(); // 未保存分を旧パスへ書き切ってから動かす
+    // 未保存分を旧パスへ書き切ってから動かす。書けなければ動かさない（動かした先を
+    // 開き直すので、書けていない字が消える。32-1）
+    if (!(await sync.settle())) throw new UnsavedError();
     const release = sync.holdSaves();
     try {
       const moved = await move();
@@ -607,6 +646,7 @@ export function useNoteCommands(input: NoteCommandsInput) {
     initialCursor,
     editorSession,
     openNote,
+    mayLeave,
     closeNote,
     clearDoc,
     adopt,

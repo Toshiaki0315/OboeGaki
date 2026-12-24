@@ -65,6 +65,7 @@ import {
 import { qiitaCliFile, qiitaDraft } from "../lib/qiita";
 import { parseFrontMatterMeta } from "../markdown/front-matter";
 import { buildDeck } from "../lib/slide-split";
+import { heldBackText } from "../lib/unsaved";
 
 export type ExportInput = {
   vaultRoot: string | null;
@@ -73,8 +74,9 @@ export type ExportInput = {
   pptxSettings: PptxSettings;
   /// 図の見た目（ADR-0021）。印刷と HTML は画面と同じ、PowerPoint は明るいテーマ
   diagramTheme: MermaidTheme;
-  /// 保存前の本文を書き出さないための待ち
-  flush: () => Promise<void>;
+  /// 書き切って、書き切れたかを返す。書き出しはファイルの本文を読むので、書けて
+  /// いなければ古い本文が出る（32-1）
+  settle: () => Promise<boolean>;
   /// 埋め込み `![[…]]` の中身（深さ 1）
   resolveEmbeds: (text: string) => Promise<Map<string, string>>;
   onStatus: (text: string) => void;
@@ -115,6 +117,14 @@ export function useExport(input: ExportInput) {
     if (!isLockedPath(path)) return false;
     onStatus("施錠したノートは書き出せません");
     return true;
+  }
+
+  /// 書き切ってから出す。書けなければ見送って知らせる（古い本文を「書き出しました」と
+  /// 言わない。32-1）
+  async function settled(what: string): Promise<boolean> {
+    if (await latest.current.settle()) return true;
+    onStatus(heldBackText(what));
+    return false;
   }
 
   // HTML 書き出し（ADR-0007 の CM6 版）。画像は data URL に埋め込んで
@@ -185,12 +195,12 @@ export function useExport(input: ExportInput) {
     const { vaultRoot, currentPath } = latest.current;
     if (!vaultRoot || !currentPath) return;
     if (refuseLocked(currentPath)) return;
+    if (!(await settled("印刷"))) return; // 保存前の本文を刷らない
     // **PDF はここから先が OS の仕事。** 印刷の窓のどこを押せばよいかを
     // 先に言っておく（差分の調べ 2026-09-06: できるのに気づかれない）
     if (forPdf) {
       onStatus("印刷の窓の左下［PDF］から「PDF として保存」を選べます");
     }
-    await latest.current.flush(); // 保存前の本文を刷らない
     const text = await readNote(vaultRoot, currentPath);
     const body = renderBody(
       text,
@@ -209,7 +219,7 @@ export function useExport(input: ExportInput) {
     const { vaultRoot, currentPath, settings } = latest.current;
     if (!vaultRoot || !currentPath) return;
     if (refuseLocked(currentPath)) return;
-    await latest.current.flush(); // 保存前の本文を書き出さない
+    if (!(await settled("書き出し"))) return; // 保存前の本文を書き出さない
     const text = await readNote(vaultRoot, currentPath);
     const title = noteStem(currentPath);
     const target = await saveTo({
@@ -240,7 +250,7 @@ export function useExport(input: ExportInput) {
     const { vaultRoot, currentPath, pptxSettings } = latest.current;
     if (!vaultRoot || !currentPath) return;
     if (refuseLocked(currentPath)) return;
-    await latest.current.flush(); // 保存前の本文を書き出さない
+    if (!(await settled("書き出し"))) return; // 保存前の本文を書き出さない
     const text = await readNote(vaultRoot, currentPath);
     const title = noteStem(currentPath);
     const target = await saveTo({
@@ -405,7 +415,7 @@ export function useExport(input: ExportInput) {
     const { vaultRoot, currentPath } = latest.current;
     if (!vaultRoot || !currentPath) return;
     if (refuseLocked(currentPath)) return;
-    await latest.current.flush(); // 保存前の本文を書き出さない
+    if (!(await settled("書き出し"))) return; // 保存前の本文を書き出さない
     const text = await readNote(vaultRoot, currentPath);
     const title = noteStem(currentPath);
     const html = await embedImages(
@@ -434,7 +444,7 @@ export function useExport(input: ExportInput) {
     const { vaultRoot, currentPath } = latest.current;
     if (!vaultRoot || !currentPath) return;
     if (refuseLocked(currentPath)) return;
-    await latest.current.flush(); // 保存前の本文を書き出さない
+    if (!(await settled("書き出し"))) return; // 保存前の本文を書き出さない
     const text = await readNote(vaultRoot, currentPath);
     const title = noteStem(currentPath);
     const draft = qiitaDraft(

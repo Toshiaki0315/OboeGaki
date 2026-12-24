@@ -12,6 +12,7 @@ vi.mock("../lib/ipc", () => ({
   stashNote: vi.fn(),
   discardStash: vi.fn(),
   moveStash: vi.fn(),
+  parkStash: vi.fn(),
   pendingRecovery: vi.fn(),
   restoreRecovery: vi.fn(),
   clearRecovery: vi.fn(),
@@ -61,6 +62,7 @@ beforeEach(() => {
   mocked.stashNote.mockResolvedValue(undefined);
   mocked.discardStash.mockResolvedValue(undefined);
   mocked.moveStash.mockResolvedValue(undefined);
+  mocked.parkStash.mockResolvedValue(undefined);
   mocked.pendingRecovery.mockResolvedValue([]);
   mocked.noteExists.mockResolvedValue(true);
   mocked.readNote.mockResolvedValue("外の本文");
@@ -876,16 +878,117 @@ describe("useNoteSync: 保存の止めは、始めた人だけが解ける（31-
   });
 });
 
-describe("useNoteSync: 書き切れなかった字が残っているか（31-10）", () => {
-  test("test_書けなければ残っている_書けたら残っていない", async () => {
+describe("useNoteSync: 書き切れたか（31-10 / 32-1）", () => {
+  test("test_settle は書けなければ false_書けたら true", async () => {
     mocked.writeNote.mockRejectedValue(new Error("ディスクがいっぱい"));
     const { result } = renderHook(() => useNoteSync(input()));
-    expect(result.current.hasUnsaved()).toBe(false);
+    await act(async () => expect(await result.current.settle()).toBe(true));
+    act(() => result.current.noteChanged(() => "打った字"));
+    await act(async () => expect(await result.current.settle()).toBe(false));
+    mocked.writeNote.mockResolvedValue(undefined);
+    await act(async () => expect(await result.current.settle()).toBe(true)); // 試し直す
+  });
+
+  test("test_書いている間に打った字も書き切ってから true", async () => {
+    let finish: () => void = () => {};
+    mocked.writeNote.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    );
+    const { result } = renderHook(() => useNoteSync(input()));
+    act(() => result.current.noteChanged(() => "1"));
+    let settled: boolean | null = null;
+    const waiting = act(async () => {
+      settled = await result.current.settle();
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    result.current.noteChanged(() => "12");
+    finish();
+    await waiting;
+    expect(settled).toBe(true);
+    expect(mocked.writeNote).toHaveBeenLastCalledWith(
+      "/v",
+      "/v/a.md",
+      "12",
+      60,
+    );
+  });
+
+  test("test_競合の答えを待つ間は_書き切れていない", async () => {
+    const { result } = renderHook(() => useNoteSync(input()));
+    act(() => result.current.noteChanged(() => "打った字"));
+    act(() => {
+      result.current.markOpened({ path: "/v/a.md", text: "元" });
+      result.current.noteChanged(() => "打った字");
+      result.current.receive({ path: "/v/a.md", text: "外の本文" });
+    });
+    await act(async () => expect(await result.current.settle()).toBe(false));
+    expect(mocked.writeNote).not.toHaveBeenCalled(); // 答える前に書かない
+  });
+
+  test("test_dropPending のあとは_書けていない字は無い", async () => {
+    mocked.writeNote.mockRejectedValue(new Error("ディスクがいっぱい"));
+    const { result } = renderHook(() => useNoteSync(input()));
     act(() => result.current.noteChanged(() => "打った字"));
     await act(() => result.current.flush());
-    expect(result.current.hasUnsaved()).toBe(true);
-    mocked.writeNote.mockResolvedValue(undefined);
-    await act(() => result.current.flush()); // 書き切りで試し直す
-    expect(result.current.hasUnsaved()).toBe(false);
+    act(() => result.current.dropPending());
+    await act(async () => expect(await result.current.settle()).toBe(true));
+  });
+});
+
+describe("useNoteSync: 書けていない字を退避に残す（32-1）", () => {
+  test("test_secure は今の本文を退避して true", async () => {
+    const { result } = renderHook(() =>
+      useNoteSync(input({ readText: () => "打った字" })),
+    );
+    await act(async () => expect(await result.current.secure()).toBe(true));
+    expect(mocked.stashNote).toHaveBeenCalledWith("/v", "/v/a.md", "打った字");
+  });
+
+  test("test_secure は_退避できなければ false", async () => {
+    mocked.stashNote.mockRejectedValue(new Error("ディスクがいっぱい"));
+    const { result } = renderHook(() => useNoteSync(input()));
+    await act(async () => expect(await result.current.secure()).toBe(false));
+  });
+
+  test("test_secure は_施錠ノートなら false（Rust は書かずに済ませる）", async () => {
+    const { result } = renderHook(() =>
+      useNoteSync(input({ currentPath: "/v/秘密.md.enc" })),
+    );
+    await act(async () => expect(await result.current.secure()).toBe(false));
+    expect(mocked.stashNote).not.toHaveBeenCalled();
+  });
+
+  test("test_park した退避は_あとで保存できても捨てない", async () => {
+    const { result } = renderHook(() => useNoteSync(input()));
+    act(() => result.current.noteChanged(() => "前の字")); // 最初の打鍵で退避する
+    await act(() => result.current.park());
+    expect(mocked.parkStash).toHaveBeenCalledWith("/v", "/v/a.md");
+    mocked.discardStash.mockClear();
+    await act(() => result.current.flush());
+    expect(mocked.discardStash).not.toHaveBeenCalled();
+  });
+
+  test("test_終える前に_退避もできなければ false（聞いてから終える）", async () => {
+    mocked.writeNote.mockRejectedValue(new Error("ディスクがいっぱい"));
+    const { result } = renderHook(() =>
+      useNoteSync(input({ currentPath: "/v/秘密.md.enc" })),
+    );
+    act(() => result.current.noteChanged(() => "打った字"));
+    await act(async () =>
+      expect(await result.current.prepareToQuit()).toBe(false),
+    );
+  });
+
+  test("test_終える前に_書けるか退避できていれば true", async () => {
+    const { result } = renderHook(() => useNoteSync(input()));
+    act(() => result.current.noteChanged(() => "打った字"));
+    await act(async () =>
+      expect(await result.current.prepareToQuit()).toBe(true),
+    );
+    mocked.writeNote.mockRejectedValue(new Error("ディスクがいっぱい"));
+    act(() => result.current.noteChanged(() => "もう 1 字"));
+    await act(async () =>
+      expect(await result.current.prepareToQuit()).toBe(true),
+    );
   });
 });

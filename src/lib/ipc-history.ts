@@ -32,6 +32,11 @@ export async function moveStash(
   await invoke("recovery_move", { root, from, to });
 }
 
+/// 退避を脇へ置く（32-1）。あとの退避にも保存にも消されず、次の起動で拾われる
+export async function parkStash(root: string, path: string): Promise<void> {
+  await invoke("recovery_park", { root, path });
+}
+
 export async function pendingRecovery(root: string): Promise<Stashed[]> {
   return invoke<Stashed[]>("recovery_pending", { root });
 }

@@ -3,7 +3,7 @@
 // 前回の未保存。本文は手（readText / replaceText）で触り、EditorView は
 // 持たない（T2）。Rust への包みは lib/ipc。
 
-import { NOTE_EXTENSION } from "../lib/note-path";
+import { isLockedPath, NOTE_EXTENSION } from "../lib/note-path";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLatest } from "./useLatest";
 import { createDebouncer } from "../lib/debounce";
@@ -19,6 +19,7 @@ import {
   subscribeVaultChanged,
   writeNote,
   moveStash,
+  parkStash,
 } from "../lib/ipc";
 
 const AUTOSAVE_DELAY_MS = 800; // spec §7.4
@@ -97,6 +98,7 @@ export function useNoteSync({
   const stashed = useRef(new Set<string>());
   const lastStash = useRef(0);
 
+  /// 退避する。書けたら true
   async function keepStash(root: string, path: string, text: string) {
     // **投げた時点で**覚える。書き終えてから覚えると、書いている間に改名・保存が
     // 走ったとき捨て損ね、次回の起動で幽霊ノートになる（21-10）
@@ -105,10 +107,12 @@ export function useNoteSync({
       await stashNote(root, path, text);
       // 書いている間に改名や保存で捨てられていたら、書き終えた退避も捨てる
       if (!stashed.current.has(path)) void discardStash(root, path);
+      return true;
     } catch (error) {
       // 退避に失敗しても編集は続けられる。ここで止めない。集合からは外さない
       // （前に書けた退避が残っているかもしれない。捨てに行くのは無害）
       console.warn("未保存内容の退避に失敗した", error);
+      return false;
     }
   }
   function dropStash(root: string, path: string) {
@@ -227,20 +231,40 @@ export function useNoteSync({
       await retry();
     }
   };
-  /// 書き切ったあとも、まだ保存できていない字が残っているか（保存の失敗・競合の答え
-  /// 待ち）。施錠ノートは平文を退避しないので、閉じる前にこれで確かめる（31-10）
-  const hasUnsaved = () => dirty.current;
-  /// アプリを終える前（メニューの「終了」。24-1）。書き切り、それでも書けて
-  /// いなければ**退避を書き終えるまで**待つ — 保存の失敗で投げる退避は待たない
-  /// ので、そのまま終えると打った字がどこにも残らない
-  const prepareToQuit = async () => {
+  /// 書き切って、**書き切れたか**を返す。保存の失敗・競合の答え待ちなら false。
+  /// ノートを替える・動かす・ファイルを読んで書き出す前は `flush` でなくこれを通す —
+  /// 失敗を見ずに進むと、打った字を捨てる・古い本文を出すことになる（31-10 / 32-1）
+  const settle = async (): Promise<boolean> => {
     await flush();
+    // 書いている間に打たれた字は、もう一度書き切る（失敗とは別）
+    if (dirty.current && !failed.current) await flush();
+    // ノートを開いていなければ、離れて困る字は無い（印は前のノートの名残り）
+    return !dirty.current || currentPathRef.current === null;
+  };
+  /// 書けていない字を退避に残す。残せたら true。施錠ノートは平文を退避しない決まり
+  /// なので false（Rust は書かずに Ok を返すので、ここで見分ける。ADR-0062）
+  const secure = async (): Promise<boolean> => {
     const root = vaultRootRef.current;
     const path = currentPathRef.current;
-    if (dirty.current && root && path) {
-      await keepStash(root, path, readTextRef.current());
-    }
+    if (!root || !path || isLockedPath(path)) return false;
+    return keepStash(root, path, readTextRef.current());
   };
+  /// 書けないままノートを離れる（32-1）。退避を脇へ置く — そのままだと、戻って
+  /// 打った字の退避で上書きされ、次の保存が通ると捨てられる
+  const park = async (): Promise<void> => {
+    const root = vaultRootRef.current;
+    const path = currentPathRef.current;
+    if (!root || !path) return;
+    if (!(await secure())) return;
+    stashed.current.delete(path);
+    await parkStash(root, path);
+  };
+  /// アプリを終える前（メニューの「終了」。24-1）。書き切り、それでも書けて
+  /// いなければ**退避を書き終えるまで**待つ — 保存の失敗で投げる退避は待たない
+  /// ので、そのまま終えると打った字がどこにも残らない。書けも退避もできなければ
+  /// false（聞いてから終える。32-1）
+  const prepareToQuit = async (): Promise<boolean> =>
+    (await settle()) || (await secure());
   /// 予約を破棄する（聞く前・戻す前）
   /// 予約を捨てる。保留中に貯めた予約も一緒に捨てる — 残すと解除で蘇り、
   /// 競合の問いに答える前に自分の版で外部の変更を潰す（21-8）
@@ -254,6 +278,7 @@ export function useNoteSync({
   function dropPending() {
     discardScheduled();
     pendingSave.current = null;
+    dirty.current = false;
   }
   /// 開いているノートのパスが変わった（見出しに合わせた改名。本文は同じ）。
   /// 予約の書き先・既知の本文・今のパスを新しい方へ付け替える。props の
@@ -468,7 +493,6 @@ export function useNoteSync({
   function closeDeleted() {
     setDeleted(null);
     dropPending();
-    dirty.current = false;
     onCloseNote();
     onStatusRef.current(
       "外部で削除されたので閉じました（退避は残してあります）",
@@ -527,7 +551,9 @@ export function useNoteSync({
     flush,
     prepareToQuit,
     holdSaves,
-    hasUnsaved,
+    settle,
+    secure,
+    park,
     cancel,
     dropPending,
     markOpened,

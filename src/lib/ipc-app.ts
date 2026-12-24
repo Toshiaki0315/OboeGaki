@@ -130,13 +130,15 @@ export function exitApp(): Promise<void> {
 }
 
 /// 本文の窓が閉じられようとしている。`handler` が済むまで閉じるのを待つ
-/// （Tauri は handler の Promise を待ってから窓を壊す）。24-1
+/// （Tauri は handler の Promise を待ってから窓を壊す。24-1）。false なら閉じない（32-1）
 export function onMainWindowCloseRequested(
-  handler: () => Promise<void>,
+  handler: () => Promise<boolean>,
 ): () => void {
   return safeSubscribe(async () => {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    return getCurrentWindow().onCloseRequested(() => handler());
+    return getCurrentWindow().onCloseRequested(async (event) => {
+      if (!(await handler())) event.preventDefault();
+    });
   });
 }
 

@@ -5,9 +5,9 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-let closeHandler: (() => Promise<void>) | null = null;
+let closeHandler: (() => Promise<boolean>) | null = null;
 vi.mock("../lib/ipc", () => ({
-  onMainWindowCloseRequested: vi.fn((handler: () => Promise<void>) => {
+  onMainWindowCloseRequested: vi.fn((handler: () => Promise<boolean>) => {
     closeHandler = handler;
     return () => {
       closeHandler = null;
@@ -17,21 +17,24 @@ vi.mock("../lib/ipc", () => ({
 
 import { useSaveOnLeave } from "./useSaveOnLeave";
 
+const mayClose = vi.fn(() => Promise.resolve(true));
+
 beforeEach(() => {
   closeHandler = null;
+  mayClose.mockReset().mockResolvedValue(true);
 });
 
 describe("useSaveOnLeave", () => {
   test("test_フォーカスが外れたら書き切る", () => {
     const flush = vi.fn(() => Promise.resolve());
-    renderHook(() => useSaveOnLeave(flush));
+    renderHook(() => useSaveOnLeave(flush, mayClose));
     window.dispatchEvent(new Event("blur"));
     expect(flush).toHaveBeenCalledTimes(1);
   });
 
   test("test_窓が隠れたら書き切る", () => {
     const flush = vi.fn(() => Promise.resolve());
-    renderHook(() => useSaveOnLeave(flush));
+    renderHook(() => useSaveOnLeave(flush, mayClose));
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
       get: () => "hidden",
@@ -40,28 +43,33 @@ describe("useSaveOnLeave", () => {
     expect(flush).toHaveBeenCalledTimes(1);
   });
 
-  test("test_窓を閉じる前に書き切りを待つ", async () => {
-    let finish: () => void = () => {};
-    const flush = vi.fn(
-      () => new Promise<void>((resolve) => (finish = resolve)),
+  test("test_窓を閉じる前に_閉じてよいかを待つ", async () => {
+    const flush = vi.fn(() => Promise.resolve());
+    let answer: (ok: boolean) => void = () => {};
+    mayClose.mockImplementation(
+      () => new Promise<boolean>((resolve) => (answer = resolve)),
     );
-    renderHook(() => useSaveOnLeave(flush));
-    expect(closeHandler).not.toBeNull();
-    let closed = false;
-    const closing = closeHandler!().then(() => {
-      closed = true;
+    renderHook(() => useSaveOnLeave(flush, mayClose));
+    let closed: boolean | null = null;
+    const closing = closeHandler!().then((ok) => {
+      closed = ok;
     });
     await Promise.resolve();
-    expect(flush).toHaveBeenCalledTimes(1);
-    expect(closed).toBe(false); // 書き終えるまで閉じない
-    finish();
+    expect(closed).toBeNull(); // 答えが出るまで閉じない
+    answer(false);
     await closing;
-    expect(closed).toBe(true);
+    expect(closed).toBe(false); // 打った字が消えるなら閉じない（32-1）
+  });
+
+  test("test_確かめるのに失敗したら閉じる（閉じられない窓にしない）", async () => {
+    mayClose.mockRejectedValue(new Error("x"));
+    renderHook(() => useSaveOnLeave(() => Promise.resolve(), mayClose));
+    expect(await closeHandler!()).toBe(true);
   });
 
   test("test_外すと受けなくなる", () => {
     const flush = vi.fn(() => Promise.resolve());
-    const { unmount } = renderHook(() => useSaveOnLeave(flush));
+    const { unmount } = renderHook(() => useSaveOnLeave(flush, mayClose));
     unmount();
     window.dispatchEvent(new Event("blur"));
     expect(flush).not.toHaveBeenCalled();

@@ -92,6 +92,7 @@ import {
   relativeIn,
   hiddenByAncestor,
 } from "./lib/mcp-hidden";
+import { heldBackText, quitQuestion } from "./lib/unsaved";
 import { windowTitle } from "./lib/window-title";
 import { tagRenamePlan } from "./lib/tag-rename";
 import { completeMatching, lineStartOffset } from "./markdown/tasks";
@@ -307,7 +308,7 @@ function App() {
     },
   });
   // フォーカスが外れる・隠れる・窓を閉じるときにも書き切る（spec §7.4 / 24-1）
-  useSaveOnLeave(sync.flush);
+  useSaveOnLeave(sync.flush, () => mayQuit());
   const { savedAt } = sync;
   // 開いているノートと、ノートへの操作（19-4 で hooks/useNoteCommands に）
   const noteCommands = useNoteCommands({
@@ -499,7 +500,8 @@ function App() {
 
   async function handleDuplicate(path: string) {
     if (!vaultRoot) return;
-    await sync.flush(); // 打ちかけを書き切ってから写す
+    // 打ちかけを書き切ってから写す。書けなければ、写しに入らないので見送る（32-1）
+    if (!(await sync.settle())) return void setStatus(heldBackText("複製"));
     try {
       const copy = await duplicateNote(vaultRoot, path);
       await refresh();
@@ -648,7 +650,9 @@ function App() {
       setStatus("施錠したノートは版の履歴を残しません（ADR-0062）");
       return;
     }
-    await sync.flush(); // 未保存分を書き切ってから一覧を出す
+    // 未保存分を書き切ってから一覧を出す。書けないまま版を戻すと、「今の内容も履歴に
+    // 残ります」が嘘になる（32-1）
+    if (!(await sync.settle())) return void setStatus(heldBackText("版の履歴"));
     try {
       const base = editorRef.current?.getText() ?? "";
       const entries = await historyList(vaultRoot, currentPath);
@@ -708,10 +712,31 @@ function App() {
     }
   }
 
+  /// 終えてよいか（終了と、本文の窓を閉じる前。24-1 / 32-1）。書き切れたか退避に残せて
+  /// いればそのまま。どちらもできなければ聞く（施錠ノートは平文を退避しない）
+  async function mayQuit(): Promise<boolean> {
+    if (await sync.prepareToQuit()) return true;
+    const open = currentPathRef.current;
+    return confirmDialog(quitQuestion(open ? noteStem(open) : ""), {
+      title: APP_NAME,
+      kind: "warning",
+    });
+  }
+  async function quit() {
+    // 確かめるのに失敗しても終える（終えられないアプリにしない）
+    if (await mayQuit().catch(() => true)) await exitApp();
+  }
+
   async function chooseVault() {
     const picked = await pickFolder();
     if (typeof picked !== "string") return;
-    await sync.flush(); // 前の vault の未保存分を書き切ってから移る
+    // 前の vault の未保存分を書き切ってから移る。書けなければ聞く（32-1）
+    const leave = await noteCommands.mayLeave();
+    if (leave === "stay") {
+      setStatus(heldBackText("保管フォルダの変更"));
+      return;
+    }
+    if (leave === "unsaved") await sync.park();
     try {
       await openVault(picked, settingsRef.current.trashDays);
     } catch (error) {
@@ -777,7 +802,7 @@ function App() {
     settings,
     pptxSettings,
     diagramTheme,
-    flush: sync.flush,
+    settle: sync.settle,
     resolveEmbeds,
     onStatus: setStatus,
     refreshLists: refresh,
@@ -1092,9 +1117,9 @@ function App() {
   /// 開いている施錠ノートに書けていない字があれば見送って false を返す（31-10）—
   /// 平文は退避しないので、鍵を消して閉じるとその字がどこにも残らない
   async function lockNow(): Promise<boolean> {
-    await sync.flush();
+    const settled = await sync.settle();
     const open = currentPathRef.current;
-    if (open && isLockedPath(open) && sync.hasUnsaved()) {
+    if (open && isLockedPath(open) && !settled) {
       setStatus(
         "保存できていない字があるので、施錠を見送りました（施錠すると消えます）",
       );
@@ -1117,7 +1142,7 @@ function App() {
       setStatus("このノートは施錠してあります");
       return;
     }
-    await sync.flush();
+    if (!(await sync.settle())) return void setStatus(heldBackText("施錠"));
     const state = await lockState(vaultRoot);
     if (!state.unlocked) {
       setDialog({
@@ -1227,7 +1252,9 @@ function App() {
       );
       return;
     }
-    await sync.flush();
+    // 投稿のあと Rust がファイルに記事 ID を書いた本文で差し替えるので、書けて
+    // いない字が消える（32-1）
+    if (!(await sync.settle())) return void setStatus(heldBackText("投稿"));
     const text = editorRef.current?.getText() ?? "";
     const draft = qiitaDraft(
       text,
@@ -1788,7 +1815,7 @@ function App() {
         changeSettings({ notesVisible: !settingsRef.current.notesVisible }),
       // メニューの「終了」（Cmd+Q）。書き切ってから終える（24-1）。書けなかった
       // ときも退避を書き終えてから終える（次の起動で復元を聞く）
-      "app-quit": () => void sync.prepareToQuit().finally(() => exitApp()),
+      "app-quit": () => void quit(),
       "format-heading": () => editorRef.current?.applyFormat("heading"),
       "format-bullet": () => editorRef.current?.applyFormat("bullet"),
       "format-ordered": () => editorRef.current?.applyFormat("ordered"),
@@ -1850,7 +1877,7 @@ function App() {
     if (!vaultRoot) return;
     // **書きかけの本文も数える。** 先に保存しないと、貼ったばかりの画像が
     // 「どこからも指されていない」ことになって消える
-    await sync.flush();
+    if (!(await sync.settle())) return void setStatus(heldBackText("片づけ"));
     const found = await unusedAttachments(vaultRoot);
     if (found.length === 0) {
       setStatus("どの添付もノートから使われています");

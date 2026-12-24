@@ -80,11 +80,14 @@ describe("App の配線", () => {
     expect(menu).toMatch(
       /item\("app-quit", labels\.quit, Some\("CmdOrCtrl\+Q"\)\)/,
     );
+    expect(source).toMatch(/"app-quit": \(\) => void quit\(\)/);
+    // 書けも退避もできない字があれば聞く。確かめるのに失敗しても終える（32-1）
     expect(source).toMatch(
-      /"app-quit": \(\) =>\s*void sync\s*\.prepareToQuit\(\)\s*\.finally\(\(\) => exitApp\(\)\)/,
+      /if \(await mayQuit\(\)\.catch\(\(\) => true\)\) await exitApp\(\)/,
     );
+    expect(source).toMatch(/if \(await sync\.prepareToQuit\(\)\) return true/);
     expect(source).toMatch(/id === "save" \|\| id === "app-quit"/);
-    expect(source).toContain("useSaveOnLeave(sync.flush)");
+    expect(source).toContain("useSaveOnLeave(sync.flush, () => mayQuit())");
     // 窓を閉じる前に書き切る（onCloseRequested）と、Tauri は済んだあと窓を
     // destroy する。その権限が無いと、書き切ったあと窓が閉じなくなる
     const capability = JSON.parse(
@@ -109,10 +112,31 @@ describe("App の配線", () => {
     expect(bodyOf("changeLockPassword")).toContain("noteCommands.whileHeld(");
     // 施錠ノートは平文を退避しないので、書けないまま閉じると打った字が消える
     const now = bodyOf("lockNow");
-    expect(now.indexOf("sync.hasUnsaved()")).toBeGreaterThan(-1);
-    expect(now.indexOf("sync.hasUnsaved()")).toBeLessThan(
-      now.indexOf("lockForget()"),
+    expect(now.indexOf("!settled")).toBeGreaterThan(-1);
+    expect(now.indexOf("!settled")).toBeLessThan(now.indexOf("lockForget()"));
+  });
+
+  test("test_保存できていない字があるまま_ファイルを読み直す操作へ進まない（32-1）", () => {
+    const bodyOf = (name: string) => {
+      const start = source.indexOf(`async function ${name}(`);
+      expect(start, name).toBeGreaterThan(-1);
+      return source.slice(start, source.indexOf("\n  }\n", start));
+    };
+    for (const name of [
+      "handleDuplicate",
+      "openHistory",
+      "lockCurrent",
+      "openQiitaPublish",
+      "handleCleanupAttachments",
+    ]) {
+      expect(bodyOf(name), name).toContain("if (!(await sync.settle()))");
+    }
+    // 保管フォルダを替える前は、ノートを替えるときと同じに聞く
+    const choose = bodyOf("chooseVault");
+    expect(choose.indexOf("noteCommands.mayLeave()")).toBeLessThan(
+      choose.indexOf("await openVault("),
     );
+    expect(choose).toContain('if (leave === "unsaved") await sync.park()');
   });
 
   test("test_開いているノートを動かす入口は_すべて_relocate_を通す（24-1）", () => {

@@ -27,6 +27,10 @@ pub struct Stashed {
     pub text: String,
     /// 退避した時刻（ミリ秒。JS の Date と突き合わせやすい単位）。
     pub stashed_at_ms: i64,
+    /// 退避そのもの（`.source` の場所）。1 つだけ捨てるときに使う — 脇へ置いた退避は
+    /// 元のノートのパスから場所を引けない（32-1）
+    #[serde(skip)]
+    file: PathBuf,
 }
 
 /// 退避先。**vault ごとに分ける。**
@@ -81,6 +85,37 @@ pub fn relocate(dir: &Path, from: &Path, to: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
+/// 退避を脇へ置く（32-1）。保存できないまま別のノートへ移ったときに呼ぶ — 元の場所に
+/// 残すと、戻って打った字の退避で上書きされ、次の保存が通った時点で捨てられる。
+/// 起動時には他の退避と同じに拾う。退避が無ければ何もしない（false）
+pub fn park(dir: &Path, note_path: &Path) -> io::Result<bool> {
+    let key = key(note_path);
+    let body = dir.join(format!("{key}.{STASH_SUFFIX}"));
+    let text = match fs::read_to_string(&body) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let parked = (1u32..)
+        .map(|n| dir.join(format!("{key}-{n}.{STASH_SUFFIX}")))
+        .find(|path| !path.exists())
+        .expect("番号は尽きない");
+    // 書き終えてから元を捨てる（途中で落ちても、どちらかは残る）
+    crate::autosave::save_atomic(&parked, &text)?;
+    crate::autosave::save_atomic(
+        &parked.with_extension(SOURCE_SUFFIX),
+        &note_path.to_string_lossy(),
+    )?;
+    discard(dir, note_path);
+    Ok(true)
+}
+
+/// 拾った退避を 1 つ捨てる（復元できたものだけ）。
+pub fn discard_stashed(stashed: &Stashed) {
+    let _ = fs::remove_file(stashed.file.with_extension(STASH_SUFFIX));
+    let _ = fs::remove_file(&stashed.file);
+}
+
 /// 起動時に拾う。**壊れた退避は黙って飛ばす。**
 ///
 /// 読めない退避のせいで起動できなくなってはいけない（退避を諦めるのは
@@ -112,6 +147,7 @@ pub fn pending(dir: &Path) -> Vec<Stashed> {
             source: source.trim().to_string(),
             text,
             stashed_at_ms,
+            file: source_file,
         });
     }
     found
@@ -203,6 +239,46 @@ mod tests {
 
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].text, "生きている");
+    }
+
+    /// 保存できないまま別のノートへ移ったときの退避（32-1）。戻ってまた打つと同じ名前で
+    /// 退避し直し、保存できると捨てるので、別の名前に移しておく
+    #[test]
+    fn test_park_脇へ置いた退避は_あとの退避にも保存にも消されない() {
+        let dir = TempDir::new().unwrap();
+        let note = Path::new("/notes/会議.md");
+        stash(dir.path(), note, "移る前の字").unwrap();
+        assert!(park(dir.path(), note).unwrap());
+
+        stash(dir.path(), note, "戻って打った字").unwrap();
+        discard(dir.path(), note);
+
+        let found = pending(dir.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].source, "/notes/会議.md");
+        assert_eq!(found[0].text, "移る前の字");
+    }
+
+    #[test]
+    fn test_park_2_度置いても両方残り_1_つずつ捨てられる() {
+        let dir = TempDir::new().unwrap();
+        let note = Path::new("/notes/会議.md");
+        for text in ["1 度目", "2 度目"] {
+            stash(dir.path(), note, text).unwrap();
+            park(dir.path(), note).unwrap();
+        }
+        let found = pending(dir.path());
+        assert_eq!(found.len(), 2);
+        discard_stashed(&found[0]);
+        let left = pending(dir.path());
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].text, found[1].text);
+    }
+
+    #[test]
+    fn test_park_退避が無ければ何もしない() {
+        let dir = TempDir::new().unwrap();
+        assert!(!park(dir.path(), Path::new("/notes/会議.md")).unwrap());
     }
 
     #[test]
