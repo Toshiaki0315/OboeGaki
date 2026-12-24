@@ -64,6 +64,22 @@ fn nfc_key(path: &Path) -> PathBuf {
     PathBuf::from(crate::vault::nfc_string(&path.to_string_lossy()))
 }
 
+/// 届いた道を、保管フォルダを**開いたときの道**に戻す（32-3）。
+///
+/// FSEvents は実体の道で届ける。開いた道の途中にシンボリックリンクがある・保管
+/// フォルダの名前の綴り（濁点の分解）が違うと、頭が合わずに全部「保管フォルダの外」
+/// として捨てていた。画面・索引・無視リストは開いたときの道で持っているので、そちらへ
+/// 寄せる。どちらの下でもなければそのまま返す（このあとの判定が捨てる）
+fn under_opened_root(opened: &Path, real: &Path, path: &Path) -> PathBuf {
+    if path.starts_with(opened) {
+        return path.to_path_buf();
+    }
+    match nfc_key(path).strip_prefix(nfc_key(real)) {
+        Ok(inside) => opened.join(inside),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
 /// フロントへ届けるパス。vault からの相対部分を NFC に揃える — 走査・索引と
 /// 同じ字面でないと、開いているノートの変更が「別のノート」に見える
 pub fn event_path(root: &Path, path: &Path) -> PathBuf {
@@ -257,8 +273,12 @@ pub fn watch(
     // 一括変更で詰まって FSEvents の取りこぼしにつながる（レビュー 2026-09-04）。
     // 失敗したら捨てて、次のイベントで開き直す
     let mut connection: Option<IndexDb> = None;
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.clone());
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
-        let Ok(event) = result else { return };
+        let Ok(mut event) = result else { return };
+        for path in &mut event.paths {
+            *path = under_opened_root(&root, &real_root, path);
+        }
         if needs_rescan(&root, &event) {
             let _ = request_rescan.send(());
         }
@@ -495,5 +515,56 @@ mod tests {
         }
         let old = real.join("仕事/a.md").to_string_lossy().into_owned();
         assert!(gone.contains(&(old, "removed")), "{gone:?}");
+    }
+
+    /// 保管フォルダの道にシンボリックリンクがあると、FSEvents は実体の道で届ける。
+    /// 以前は「保管フォルダの外」と見て全部捨て、外での変更に気づかなかった（32-3）
+    #[test]
+    fn test_watch_リンク経由で開いた保管フォルダでも_外の変更が届く() {
+        let (root, _vault) = temp_vault();
+        let base = tempfile::tempdir().unwrap();
+        let link = base.path().canonicalize().unwrap().join("リンク");
+        std::os::unix::fs::symlink(root.path().canonicalize().unwrap(), &link).unwrap();
+        let suppressor = Arc::new(Suppressor::default());
+        suppressor.mark(&link.join("自分.md"));
+        let (sender, reports) = channel();
+        let _watcher = watch(
+            link.clone(),
+            suppressor,
+            Arc::new(Mutex::new(())),
+            move |report| drop(sender.send(report)),
+        )
+        .unwrap();
+        // 自分で書いたものは、実体の道で届いても抑える
+        std::fs::write(link.join("自分.md"), "# 自分\n").unwrap();
+        std::fs::write(link.join("外.md"), "# 外\n").unwrap();
+        let mut seen = Vec::new();
+        while !seen.iter().any(|path: &String| path.ends_with("外.md")) {
+            match reports.recv_timeout(Duration::from_secs(20)).unwrap() {
+                Report::Note(change) => seen.push(change.path),
+                Report::Index => {}
+            }
+        }
+        // 画面が開いているノートの道（開いたときの道）と同じ字面で届く
+        let want = link.join("外.md").to_string_lossy().into_owned();
+        assert!(seen.contains(&want), "{seen:?}");
+        assert!(
+            !seen.iter().any(|path| path.ends_with("自分.md")),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn test_under_opened_root_実体の道を_開いたときの道へ戻す() {
+        let opened = Path::new("/Users/me/メモ");
+        let real = Path::new("/Volumes/共有/メモ\u{3099}");
+        let of = |path: &str| under_opened_root(opened, real, Path::new(path));
+        assert_eq!(of("/Users/me/メモ/a.md"), Path::new("/Users/me/メモ/a.md"));
+        // 保管フォルダの名前の濁点が分解されて届いても同じ場所
+        assert_eq!(
+            of("/Volumes/共有/メモ\u{3099}/仕事/a.md"),
+            Path::new("/Users/me/メモ/仕事/a.md")
+        );
+        assert_eq!(of("/other/a.md"), Path::new("/other/a.md"));
     }
 }
