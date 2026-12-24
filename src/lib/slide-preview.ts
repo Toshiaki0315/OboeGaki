@@ -9,7 +9,7 @@
 // **ただし当たると言わない**（PV-05）。字の幅は近似（`text-width.ts`）で、
 // 本物の書体で組むのは出力先の PowerPoint。**形と収まり具合の目安**まで。
 
-import { type Slide } from "./slides";
+import { type Slide, UNTITLED } from "./slides";
 import { slideMetrics } from "./slide-grid";
 import { bodyFrames, bodyLayout, LABEL_H, type Frame } from "./slide-frame";
 import type { PptxSettings } from "./pptx-settings";
@@ -50,7 +50,7 @@ export function previewOf(markdown: string, settings: PptxSettings): Preview {
       frames: [
         {
           kind: "cover",
-          text: deck.title || "無題",
+          text: deck.title || UNTITLED,
           x: sheet.margin,
           y: sheet.coverTitleY,
           w: sheet.width - sheet.margin * 2,

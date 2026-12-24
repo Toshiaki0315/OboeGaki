@@ -363,8 +363,10 @@ describe("分ける見出しのレベル（CFG-40 / TASKS 8-2）", () => {
     const deck = splitDeck(doc, 3);
     expect(deck.slides.map((s) => [s.kind, s.title])).toEqual([
       ["section", "A"],
+      ["content", "A"], // 扉のすぐ下の本文（32-4）
       ["content", "A-1"],
       ["section", "B"],
+      ["content", "B"],
     ]);
   });
 
@@ -612,6 +614,58 @@ describe("splitDeck", () => {
     // 扉は題だけ。本文が混ざると扉に見えない
     const deck = splitDeck("# 第 2 部\n\n段落\n\n## B\n\n本文\n");
     expect(deck.slides[0].kind).toBe("content");
+  });
+
+  // --- 枚の見出しより前の本文（32-4。以前は段落のほかを黙って捨てていた） ---
+
+  test("test_表紙のあとの箇条書き_表_コード_画像は_同じ題の_1_枚に載せる", () => {
+    const deck = splitDeck(
+      "# 題\n\n副題\n\n- 一\n- 二\n\n続き\n\n| a |\n| - |\n| b |\n\n```js\nx\n```\n\n![図](a.png)\n\n## A\n\n本文\n",
+    );
+    expect(deck.subtitle).toBe("副題");
+    expect(deck.slides.map((slide) => [slide.kind, slide.title])).toEqual([
+      ["content", "題"],
+      ["content", "A"],
+    ]);
+    expect(deck.slides[0].blocks.map((block) => block.kind)).toEqual([
+      "bullet",
+      "bullet",
+      "paragraph",
+      "table",
+      "code",
+    ]);
+    expect(deck.slides[0].images).toEqual([{ url: "a.png", alt: "図" }]);
+  });
+
+  test("test_見出し_1_で分けるときも_最初の見出しの下を捨てない", () => {
+    const deck = splitDeck("# 一\n\n- a\n\n### 小\n\n文\n\n# 二\n\n- b\n", 1);
+    expect(deck.title).toBe("一");
+    expect(deck.slides.map((slide) => slide.title)).toEqual(["一", "二"]);
+    expect(deck.slides[0].blocks.map(said)).toEqual(["a", "小", "文"]);
+  });
+
+  test("test_扉の下の本文は_扉と同じ題の_1_枚に載せる（表紙の副題に混ぜない）", () => {
+    const deck = splitDeck("# 題\n\n## A\n\n# 第 2 部\n\n段落\n\n- 項目\n");
+    expect(deck.subtitle).toBe("");
+    expect(deck.slides.map((slide) => [slide.kind, slide.title])).toEqual([
+      ["content", "A"],
+      ["section", "第 2 部"],
+      ["content", "第 2 部"],
+    ]);
+    expect(deck.slides[2].blocks.map(said)).toEqual(["段落", "項目"]);
+  });
+
+  test("test_表紙と扉の引用も_発表者ノートに残す", () => {
+    const deck = splitDeck("# 題\n\n> 挨拶\n\n# 第 2 部\n\n> 間を置く\n");
+    expect(deck.notes).toBe("挨拶");
+    expect(deck.slides).toHaveLength(1);
+    expect(deck.slides[0].notes).toBe("間を置く");
+  });
+
+  test("test_見出しの無いノートの箇条書きも載せる", () => {
+    const deck = splitDeck("- a\n- b\n");
+    expect(deck.slides.map((slide) => slide.title)).toEqual(["無題"]);
+    expect(deck.slides[0].blocks.map(said)).toEqual(["a", "b"]);
   });
 
   test("test_前後の空白は落として途中の空白は残す", () => {

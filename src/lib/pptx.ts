@@ -21,6 +21,7 @@ import {
   type Run,
   type SlideBlock,
   type SlideImage,
+  UNTITLED,
 } from "./slides";
 import { DEFAULT_SLIDE_THEME, type SlideTheme } from "./slide-theme";
 import { applyThemeParts, themeParts, type ThemeParts } from "./slide-template";
@@ -165,7 +166,7 @@ export async function buildPptx(
 
   if (deck.title || deck.subtitle) {
     const cover = pptx.addSlide();
-    cover.addText(deck.title || "無題", {
+    cover.addText(deck.title || UNTITLED, {
       x: sheet.margin,
       y: sheet.coverTitleY,
       w: sheet.width - sheet.margin * 2,
@@ -183,6 +184,7 @@ export async function buildPptx(
         color: "tx2", // テーマの副色（テンプレートに追従する）
       });
     }
+    if (deck.notes) cover.addNotes(deck.notes);
   }
 
   for (const slide of deck.slides) {

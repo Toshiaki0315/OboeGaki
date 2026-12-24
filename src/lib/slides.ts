@@ -71,8 +71,13 @@ export type Slide = {
 export type Deck = {
   title: string;
   subtitle: string;
+  /// 表紙の発表者ノート（最初の枚より前の引用。32-4）
+  notes: string;
   slides: Slide[];
 };
+
+/// 題の無い枚と表紙に出す字
+export const UNTITLED = "無題";
 
 const parser = markdown({
   extensions: [relaxedAsterisk, extendedInline, TaskList, Table],
@@ -171,12 +176,22 @@ export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
     const found = aligns.find((range) => range.from <= pos && pos < range.to);
     return found ? { align: found.kind } : {};
   };
-  const deck: Deck = { title: "", subtitle: "", slides: [] };
+  const deck: Deck = { title: "", subtitle: "", notes: "", slides: [] };
   const subtitle: string[] = [];
   let current: Slide | null = null;
+  let section: Slide | null = null; // いま下にいる扉。無ければ表紙
 
+  const open = (title: string): Slide => {
+    current = { kind: "content", title, blocks: [], images: [], notes: "" };
+    deck.slides.push(current);
+    return current;
+  };
+  // 本文を置く枚。表紙と扉の下（枚の見出しより前）なら、**同じ題の枚を開く**
+  // （32-4）。以前はここで黙って捨てていて、箇条書き・表・コード・画像が消えた
+  const page = (): Slide =>
+    current ?? open((section?.title ?? deck.title) || UNTITLED);
   const add = (block: SlideBlock) => {
-    if (current) current.blocks.push(block);
+    page().blocks.push(block);
   };
 
   for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
@@ -198,23 +213,17 @@ export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
       } else if (level < splitLevel) {
         // **2 つ目以降の `#` は扉にする**（TASKS 5-3）。これまでは捨てて
         // いたので、書いた区切りが PowerPoint 側に届かなかった
-        deck.slides.push({
+        section = {
           kind: "section",
           title: body,
           blocks: [],
           images: [],
           notes: "",
-        });
-        current = null; // 扉に本文は載せない（次の `##` から拾う）
-      } else if (level === splitLevel) {
-        current = {
-          kind: "content",
-          title: body,
-          blocks: [],
-          images: [],
-          notes: "",
         };
-        deck.slides.push(current);
+        deck.slides.push(section);
+        current = null; // 扉に本文は載せない（下に本文があれば次の枚を開く）
+      } else if (level === splitLevel) {
+        open(body);
       } else {
         add({
           kind: "heading",
@@ -229,20 +238,21 @@ export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
         const image = imageOnly(text, node);
         if (image !== null) {
           // **右側に置くので本文に混ぜない**（決めた並べ方）
-          if (current) current.images.push(image);
+          page().images.push(image);
           break;
         }
         const runs = runsOf(text, node);
         if (plainText(runs) === "") break;
-        if (current) add({ kind: "paragraph", runs, ...alignAt(node.from) });
-        else subtitle.push(plainText(runs)); // 表紙に載る文章はここにある
+        // 表紙に載る文章は副題へ。扉の下の文章は表紙のものではない（32-4）
+        if (current || section) {
+          add({ kind: "paragraph", runs, ...alignAt(node.from) });
+        } else subtitle.push(plainText(runs));
         break;
       }
       case "Blockquote": {
         const body = plain(text, node);
-        if (current && body) {
-          current.notes = current.notes ? `${current.notes}\n${body}` : body;
-        }
+        const owner = current ?? section ?? deck; // 話すことは枚を増やさない
+        if (body) owner.notes = owner.notes ? `${owner.notes}\n${body}` : body;
         break;
       }
       case "BulletList":
