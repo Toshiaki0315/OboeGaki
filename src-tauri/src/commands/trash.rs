@@ -17,6 +17,12 @@ pub fn note_trash(
     let vault = Vault::new(&root);
     // 削除ガードと履歴の引っ越しは vault が持つ（MCP からも同じ道を通る）
     let moved = vault.trash_note(&path)?;
+    // ゴミ箱で枝番が付くと、戻したときに別の名前で見えてしまう（32-2）
+    super::hide_copy(
+        vault.root(),
+        &path.to_string_lossy(),
+        &moved.to_string_lossy(),
+    );
     state.suppressor.mark(&moved);
     // ゴミ箱の中は索引に入れない（検索・一覧の対象外）
     if let Err(error) =
@@ -76,6 +82,12 @@ pub fn note_restore(
     // 版は vault.restore が連れて戻る（trash と対称。鍵はファイルに付いて回る =
     // ADR-0042。戻した先の名前が変わっても同じ）
     let restored = vault.restore(&path)?;
+    // 元の場所が塞がっていて枝番が付いても、隠したまま戻す（32-2）
+    super::hide_copy(
+        vault.root(),
+        &path.to_string_lossy(),
+        &restored.to_string_lossy(),
+    );
     state.suppressor.mark(&restored);
     if let Err(error) =
         IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &restored))

@@ -50,6 +50,7 @@ function matchKey(path: string): string {
     .normalize("NFC")
     .split("/")
     .map((part) => part.trim())
+    .filter((part) => part !== "") // 重なった `/` は同じ場所（32-2）
     .join("/")
     .toLowerCase();
 }

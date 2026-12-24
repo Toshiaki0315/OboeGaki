@@ -146,6 +146,8 @@ pub async fn note_lock(
     state.suppressor.mark(&path);
     let target = state.with_key(|key| lock_and_forget(&vault, &path, key, &recovery))?;
     state.suppressor.mark(&target);
+    // 名前が `.md.enc` に変わる。隠した行が古い名前のままだと、題が見える（32-2）
+    super::follow_hidden(&root, &path.to_string_lossy(), &target.to_string_lossy());
     reindex(&vault, &path, &target);
     Ok(target.to_string_lossy().into_owned())
 }
@@ -162,6 +164,7 @@ pub fn note_unlock(
     state.suppressor.mark(&path);
     let target = state.with_key(|key| crate::vault::unlock_note(&path, key))?;
     state.suppressor.mark(&target);
+    super::follow_hidden(&root, &path.to_string_lossy(), &target.to_string_lossy());
     reindex(&vault, &path, &target);
     Ok(target.to_string_lossy().into_owned())
 }

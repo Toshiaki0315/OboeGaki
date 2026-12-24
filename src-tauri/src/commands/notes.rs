@@ -98,6 +98,11 @@ pub fn note_duplicate(
     let path = guarded(&root, &path)?;
     let vault = Vault::new(&root);
     let copy = vault.duplicate(&path)?;
+    super::hide_copy(
+        vault.root(),
+        &path.to_string_lossy(),
+        &copy.to_string_lossy(),
+    );
     state.suppressor.mark(&copy);
     index_one(&vault, &copy);
     Ok(copy.to_string_lossy().into_owned())
@@ -308,8 +313,6 @@ pub async fn note_rename(
     let outcome = rename_and_relink(&Vault::new(&root), &path, &title, |touched| {
         state.suppressor.mark(touched)
     })?;
-    // 隠してあったら隠したまま改名する（見出しに合わせた自動の改名も通る。24-2）
-    super::follow_hidden(&root, &path.to_string_lossy(), &outcome.path);
     Ok(outcome)
 }
 
@@ -324,6 +327,13 @@ fn rename_and_relink(
     mark(path);
     let renamed = vault.rename(path, title)?;
     mark(&renamed);
+    // 隠してあったら隠したまま改名する（見出しに合わせた自動の改名も通る。24-2）。
+    // リンクの書き換えは長いと数秒かかるので、その前に直す（32-2）
+    super::follow_hidden(
+        &vault.root().to_string_lossy(),
+        &path.to_string_lossy(),
+        &renamed.to_string_lossy(),
+    );
     // 題は索引と同じ取り方で。file_stem だと施錠ノートが `秘密.md` になり、`[[秘密]]` に
     // 当たらない（31-7）
     let (old_title, new_title) = (note_stem(path), note_stem(&renamed));
@@ -437,5 +447,30 @@ mod tests {
             std::fs::read_to_string(&linking).unwrap(),
             "# a\n\n[[極秘]] を見る\n"
         );
+    }
+
+    /// リンクの書き換えには数秒かかることがある。その間も隠したまま（32-2）。以前は
+    /// 書き換えを終えてから `.mcp-ignore` を直していて、新しい名前で見えていた
+    #[test]
+    fn test_隠したノートの改名は_リンクを書き換える前に隠し直す() {
+        let (root, vault) = crate::test_support::temp_vault();
+        let secret = root.path().join("秘密.md");
+        std::fs::write(&secret, "# 秘密\n").unwrap();
+        let linking = root.path().join("a.md");
+        std::fs::write(&linking, "# a\n\n[[秘密]] を見る\n").unwrap();
+        IndexDb::open(&vault.local_dir())
+            .unwrap()
+            .sync(&vault)
+            .unwrap();
+        crate::mcp::set_hidden(root.path(), "秘密.md", true).unwrap();
+        let hidden_at_rewrite = std::cell::Cell::new(None);
+        rename_and_relink(&vault, &secret, "極秘", |touched| {
+            if touched == linking {
+                let ignore = crate::mcp::IgnoreList::load(root.path());
+                hidden_at_rewrite.set(Some(ignore.is_ignored("極秘.md")));
+            }
+        })
+        .unwrap();
+        assert_eq!(hidden_at_rewrite.get(), Some(true));
     }
 }

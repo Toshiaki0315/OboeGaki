@@ -134,6 +134,11 @@ pub fn conflict_copy(
     state.suppressor.mark(&copy);
     autosave::save_atomic(&copy, &text)?;
     let vault = Vault::new(&root);
+    super::hide_copy(
+        vault.root(),
+        &note.to_string_lossy(),
+        &copy.to_string_lossy(),
+    );
     if let Err(error) =
         IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &copy))
     {

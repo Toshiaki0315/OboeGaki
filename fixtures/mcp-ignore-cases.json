@@ -97,6 +97,18 @@
       "relative": "Private2/x.md",
       "hidden": false,
       "hiddenBy": null
+    },
+    {
+      "ignore": "仕事/評価\n",
+      "relative": "仕事//評価/a.md",
+      "hidden": true,
+      "hiddenBy": "仕事/評価"
+    },
+    {
+      "ignore": "仕事//秘密.md\n",
+      "relative": "仕事/秘密.md",
+      "hidden": true,
+      "hiddenBy": null
     }
   ]
 }

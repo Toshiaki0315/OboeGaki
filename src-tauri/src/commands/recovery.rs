@@ -113,6 +113,7 @@ pub fn restore_pending(vault: &Vault, dir: &Path) -> Vec<PathBuf> {
             .unwrap_or_else(|| chrono::Local::now().format("%Y-%m-%d").to_string());
         match vault.restore_stash(source, &stashed.text, &stamp) {
             Ok(path) => {
+                super::hide_copy(vault.root(), &stashed.source, &path.to_string_lossy());
                 crate::recovery::discard_stashed(&stashed);
                 restored.push(path);
             }
@@ -168,5 +169,17 @@ mod tests {
 
         assert_eq!(restore_pending(&vault, dir.path()).len(), 2);
         assert!(crate::recovery::pending(dir.path()).is_empty());
+    }
+
+    /// Claude に渡さないノートの退避を戻しても、渡さないまま（32-2）
+    #[test]
+    fn test_restore_pending_隠したノートの復元は隠したまま() {
+        let (root, vault) = temp_vault();
+        let dir = tempfile::TempDir::new().unwrap();
+        crate::mcp::set_hidden(root.path(), "秘密.md", true).unwrap();
+        crate::recovery::stash(dir.path(), &root.path().join("秘密.md"), "字").unwrap();
+        let restored = restore_pending(&vault, dir.path());
+        let relative = crate::mcp::hidden_relative(root.path(), &restored[0].to_string_lossy());
+        assert!(crate::mcp::IgnoreList::load(root.path()).is_ignored(&relative.unwrap()));
     }
 }

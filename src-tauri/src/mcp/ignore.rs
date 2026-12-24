@@ -2,7 +2,9 @@
 // GUI の「Claude に渡さない」もここを読み書きする
 
 use crate::vault::SKIP_DIRS;
-use std::path::Path;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 // MCP サーバの中核（ADR-0051、TASKS 第 10 群）。バイナリ（bin/mcp.rs）は
 // rmcp との橋渡しだけで、答えの中身はここが作る（T3: ヘッドレスに試せる）。
@@ -142,6 +144,18 @@ pub fn follow_move(root: &Path, from: &str, to: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// 隠したノートの写しができた（複製・競合の写し・退避の復元・枝番の付いた復元）。
+/// 写しも隠す（32-2）— 中身は同じなのに、名前が違うだけで見えていた。隠したら `true`。
+/// 元が隠れていない・写しがもう隠れている（隠したフォルダの中）なら触らない
+pub fn hide_copy(root: &Path, from: &str, to: &str) -> std::io::Result<bool> {
+    let ignore = IgnoreList::load(root);
+    if ignore.unreadable || !ignore.is_ignored(from) || ignore.is_ignored(to) {
+        return Ok(false);
+    }
+    set_hidden(root, to, true)?;
+    Ok(true)
+}
+
 /// GUI から来た道を `.mcp-ignore` に書く形（保管フォルダからの相対）に直す。
 /// ノートは絶対パス、フォルダは相対で来る。**外の絶対パスは断る** —
 /// 剥がせないまま `Users/…/x.md` を書くと、何も隠れないのに画面は
@@ -162,11 +176,14 @@ pub fn hidden_relative(root: &Path, path: &str) -> Result<String, String> {
     Ok(rest.to_string_lossy().trim_matches('/').to_string())
 }
 
-/// 照合に使う字面: NFC・成分ごとに前後の空白を落とす・小文字（24-2）
+/// 照合に使う字面: NFC・成分ごとに前後の空白を落とす・小文字（24-2）。**空の成分は
+/// 畳む** — `仕事//秘密.md` でも同じファイルが開けるのに、字面が違うので隠しを
+/// すり抜けた（32-2）
 fn match_key(path: &str) -> String {
     crate::vault::nfc_string(path)
         .split('/')
         .map(str::trim)
+        .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("/")
         .to_lowercase()
@@ -180,6 +197,13 @@ pub struct IgnoreList {
     /// `.mcp-ignore` があるのに読めなかった。何を隠していたか分からないので、
     /// **全部を見せない**（開いたまま見せると、隠していたものが全部見える）
     unreadable: bool,
+    /// 保管フォルダの実体の場所。リンクをたどって確かめるときに使う（32-2）
+    root: PathBuf,
+    /// 隠した行の実体の場所
+    real_folders: Vec<PathBuf>,
+    /// 実体に解いたフォルダの控え。一覧は同じフォルダのノートを続けて聞くので、
+    /// 1 件ごとにたどらない
+    resolved: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
 }
 
 /// `.mcp-ignore` を読む。無ければ `None`。**本文と同じ読み方**（BOM を落とし、
@@ -200,8 +224,8 @@ impl IgnoreList {
             Err(error) => {
                 eprintln!(".mcp-ignore を読めないので、全部を見せない: {error}");
                 return Self {
-                    folders: Vec::new(),
                     unreadable: true,
+                    ..Self::default()
                 };
             }
         };
@@ -212,10 +236,59 @@ impl IgnoreList {
             .map(|line| crate::vault::nfc_string(line.trim().trim_matches('/')))
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .collect();
-        Self {
+        let mut list = Self {
             folders,
-            unreadable: false,
+            root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+            ..Self::default()
+        };
+        list.real_folders = list.folders.iter().filter_map(|f| list.real(f)).collect();
+        list
+    }
+
+    /// MCP に見せてよいか。**実体の場所でも確かめる**（32-2）— 保管フォルダの中の
+    /// シンボリックリンクをたどると、隠した場所が別の名前で読めた。隠した行の方が
+    /// リンクのときも、実体が同じなら見せない。MCP の入口と一覧は、字面だけの
+    /// `is_ignored` でなくこちらを通す
+    pub fn hides(&self, relative: &str) -> bool {
+        if self.is_ignored(relative) {
+            return true;
         }
+        let Some(real) = self.real(relative) else {
+            return false; // まだ無いもの。置く先のフォルダは別に確かめている
+        };
+        if self
+            .relative_of(&real)
+            .is_some_and(|inside| self.is_ignored(&inside))
+        {
+            return true;
+        }
+        self.real_folders
+            .iter()
+            .any(|hidden| real.starts_with(hidden))
+    }
+
+    /// 実体の場所。無ければ `None`
+    fn real(&self, relative: &str) -> Option<PathBuf> {
+        let path = self.root.join(relative);
+        let folder = path.parent()?.to_path_buf();
+        let resolved = self
+            .resolved
+            .borrow_mut()
+            .entry(folder)
+            .or_insert_with_key(|folder| folder.canonicalize().ok())
+            .clone()?;
+        let real = resolved.join(path.file_name()?);
+        let meta = std::fs::symlink_metadata(&real).ok()?;
+        if meta.file_type().is_symlink() {
+            return real.canonicalize().ok();
+        }
+        Some(real)
+    }
+
+    fn relative_of(&self, real: &Path) -> Option<String> {
+        real.strip_prefix(&self.root)
+            .ok()
+            .map(|inside| inside.to_string_lossy().into_owned())
     }
 
     /// vault からの相対パスがその中か。**区切りで見る**（`秘密` は `秘密2` を
@@ -398,6 +471,24 @@ mod tests {
         assert!(!path.exists());
     }
 
+    /// 隠したノートの写し（複製・競合の写し・退避の復元・別名での復元）も隠す（32-2）
+    #[test]
+    fn test_hide_copy_名指しで隠したノートの写しを隠し_ほかは触らない() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join(IGNORE_FILE);
+        fs::write(&path, "# 見せない\n秘密.md\n私用\n").unwrap();
+        assert!(hide_copy(root.path(), "秘密.md", "秘密-2.md").unwrap());
+        assert!(IgnoreList::load(root.path()).is_ignored("秘密-2.md"));
+        // 隠したフォルダの中の写しは、もう隠れている（行を増やさない）
+        assert!(!hide_copy(root.path(), "私用/a.md", "私用/a-2.md").unwrap());
+        // 隠していないノートの写しは隠さない
+        assert!(!hide_copy(root.path(), "公開.md", "公開-2.md").unwrap());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "# 見せない\n秘密.md\n私用\n秘密-2.md\n"
+        );
+    }
+
     /// アプリの改名・移動の 4 つの入口が、動かしたあとに行を書き換える（24-2）
     #[test]
     fn test_follow_move_改名と移動のコマンドがすべて呼ぶ() {
@@ -422,6 +513,34 @@ mod tests {
                 body[..end].contains("follow_hidden("),
                 "{name} が .mcp-ignore を追いかけていない"
             );
+        }
+    }
+
+    /// 名前が変わる・写しができる残りの入口も（32-2）。施錠は `.md` → `.md.enc` に
+    /// 変わり、写しと枝番の付いた復元は新しい名前で現れる
+    #[test]
+    fn test_施錠と写しのコマンドも_隠したままにする() {
+        let squeeze = |text: &str| text.split_whitespace().collect::<String>();
+        let notes = squeeze(include_str!("../commands/notes.rs"));
+        let lock = squeeze(include_str!("../commands/lock.rs"));
+        let history = squeeze(include_str!("../commands/history.rs"));
+        let trash = squeeze(include_str!("../commands/trash.rs"));
+        let recovery = squeeze(include_str!("../commands/recovery.rs"));
+        for (source, name, calls) in [
+            (&lock, "fnnote_lock(", "follow_hidden("),
+            (&lock, "fnnote_unlock(", "follow_hidden("),
+            (&notes, "fnnote_duplicate(", "hide_copy("),
+            (&history, "fnconflict_copy(", "hide_copy("),
+            (&trash, "fnnote_trash(", "hide_copy("),
+            (&trash, "fnnote_restore(", "hide_copy("),
+            (&recovery, "fnrestore_pending(", "hide_copy("),
+        ] {
+            let start = source.find(name).unwrap_or_else(|| panic!("無い: {name}"));
+            let body = &source[start..];
+            let end = body[1..]
+                .find("#[tauri::command]")
+                .map_or(body.len(), |at| at + 1);
+            assert!(body[..end].contains(calls), "{name} が隠したままにしない");
         }
     }
 

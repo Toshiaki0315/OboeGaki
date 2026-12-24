@@ -136,7 +136,7 @@ impl McpVault {
     fn visible<T>(&self, rows: Vec<T>, path_of: impl Fn(&T) -> &str) -> Vec<T> {
         let ignore = self.ignore();
         rows.into_iter()
-            .filter(|row| !ignore.is_ignored(path_of(row)))
+            .filter(|row| !ignore.hides(path_of(row)))
             .collect()
     }
 
@@ -164,13 +164,11 @@ impl McpVault {
         // 件数は**見えるノートだけ**数える（索引の集計はファイル単位で隠した
         // ノートも含む）。直下（空文字）は資源として並べないので落とす
         let mut folders: Vec<(String, i64)> =
-            crate::note_service::folders_with_counts(&self.vault, &db, |path| {
-                !ignore.is_ignored(path)
-            })
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter(|(folder, _)| !folder.is_empty())
-            .collect();
+            crate::note_service::folders_with_counts(&self.vault, &db, |path| !ignore.hides(path))
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .filter(|(folder, _)| !folder.is_empty())
+                .collect();
         folders.sort();
         Ok(folders)
     }
@@ -180,21 +178,21 @@ impl McpVault {
     pub fn list_tags(&self) -> Result<Vec<(String, i64)>, String> {
         let db = self.index()?;
         let ignore = self.ignore();
-        crate::note_service::tags_with_counts(&db, |path| !ignore.is_ignored(path))
+        crate::note_service::tags_with_counts(&db, |path| !ignore.hides(path))
             .map_err(|e| e.to_string())
     }
 
     /// 相対パスを確かめて（無視の中・保管フォルダの外は断る）整えた形と
     /// 実際の場所を返す。**読みの入口はすべてここを通す**
     fn guarded(&self, relative: &str) -> Result<(String, PathBuf), String> {
-        let cleaned = relative.trim_matches('/');
+        let cleaned = tidy(relative);
         if cleaned.is_empty() || cleaned.split('/').any(|part| part == "..") {
             return Err("保管フォルダの外は読まない".to_string());
         }
-        if self.ignore().is_ignored(cleaned) {
+        if self.ignore().hides(&cleaned) {
             return Err(format!("見せない場所です: {cleaned}"));
         }
-        let absolute: PathBuf = self.vault.root().join(cleaned);
+        let absolute: PathBuf = self.vault.root().join(&cleaned);
         // 読み書きするのは**ノート（.md）だけ**。設定や添付をこの道で覗かせない
         if !crate::vault::is_markdown(&absolute) {
             return Err(format!("ノートではありません: {cleaned}"));
@@ -202,7 +200,7 @@ impl McpVault {
         if !crate::vault::contains(self.vault.root(), &absolute) {
             return Err("保管フォルダの外は読まない".to_string());
         }
-        Ok((cleaned.to_string(), absolute))
+        Ok((cleaned, absolute))
     }
 
     /// 本文。無視の中と保管フォルダの外は断る。長ければ先頭だけ
@@ -243,7 +241,7 @@ impl McpVault {
         let ignore = self.ignore();
         let limit = limit.unwrap_or(crate::related::DEFAULT_LIMIT).max(1);
         // 型と組み立ては note_service（GUI と共通。21-4）
-        crate::note_service::related(&db, &cleaned, &title, limit, |key| !ignore.is_ignored(key))
+        crate::note_service::related(&db, &cleaned, &title, limit, |key| !ignore.hides(key))
             .map_err(|e| e.to_string())
     }
 
@@ -486,17 +484,17 @@ impl McpVault {
 
     /// 書く先のフォルダを確かめる（空は直下）。実在は `create_in_with` が見る
     fn guarded_folder(&self, folder: Option<&str>) -> Result<String, String> {
-        let cleaned = folder.unwrap_or("").trim_matches('/');
+        let cleaned = tidy(folder.unwrap_or(""));
         if cleaned.is_empty() {
             return Ok(String::new());
         }
         if cleaned.split('/').any(|part| part == "..") {
             return Err("保管フォルダの外には作れない".to_string());
         }
-        if self.ignore().is_ignored(cleaned) {
+        if self.ignore().hides(&cleaned) {
             return Err(format!("見せない場所です: {cleaned}"));
         }
-        Ok(cleaned.to_string())
+        Ok(cleaned)
     }
 
     fn relative_of(&self, path: &std::path::Path) -> String {
@@ -511,7 +509,16 @@ impl McpVault {
     }
 }
 
-/// 一覧と引き当てで同じ形を使う（食い違うと「一覧に出た版が引けない」）
+/// 渡された道を整える: 前後の `/` と、重なった `/` を畳む。整えないと、同じノートを
+/// 別の名前で索引に載せる（32-2）
+fn tidy(relative: &str) -> String {
+    relative
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// 長い本文は先頭だけにして印を付ける
 fn clip(text: String) -> (String, bool) {
     if text.chars().count() <= MAX_TEXT_CHARS {
@@ -1113,5 +1120,80 @@ mod tests {
         let _locked = crate::test_support::lock_history(&vault);
         assert!(mcp.append_to_note("設計.md", "追記", None).is_err());
         assert_eq!(mcp.read_note("設計.md").unwrap().text, "# 設計\n\n本文\n");
+    }
+
+    /// 道の書き方で「渡さない」をすり抜けない（32-2）。`/` を重ねても同じ場所が開ける
+    /// ので、読み・追記・作成のどれも通っていた
+    #[test]
+    fn test_渡さない場所は_区切りを重ねた道でも断る() {
+        let (root, _vault) = temp_vault();
+        note(root.path(), "仕事/評価/a.md", "# a\n中身\n");
+        note(root.path(), "仕事/秘密.md", "# 秘密\n中身\n");
+        note(root.path(), "仕事/公開.md", "# 公開\n");
+        set_hidden(root.path(), "仕事/評価", true).unwrap();
+        set_hidden(root.path(), "仕事/秘密.md", true).unwrap();
+        let mcp = McpVault::open(root.path()).unwrap();
+        for path in ["仕事//評価/a.md", "仕事//秘密.md", "仕事///秘密.md"] {
+            assert!(mcp.read_note(path).is_err(), "読めた: {path}");
+            assert!(
+                mcp.append_to_note(path, "足す", None).is_err(),
+                "足せた: {path}"
+            );
+        }
+        assert!(mcp
+            .create_note("新", None, Some("仕事//評価"), None)
+            .is_err());
+        // 見せてよいものは、整えた道で返す（索引に別の名前で載せない）
+        assert_eq!(mcp.read_note("仕事//公開.md").unwrap().path, "仕事/公開.md");
+    }
+
+    /// 中のシンボリックリンク経由でも、実体が「渡さない」場所なら見せない（32-2）
+    #[test]
+    fn test_渡さない場所は_別名のリンクからも見えない() {
+        let (root, _vault) = temp_vault();
+        note(root.path(), "仕事/評価/a.md", "# a\n合言葉\n");
+        note(root.path(), "仕事/秘密.md", "# 秘密\n合言葉\n");
+        note(root.path(), "公開/b.md", "# b\n合言葉\n");
+        let link = |from: &str, to: &str| {
+            std::os::unix::fs::symlink(root.path().join(from), root.path().join(to)).unwrap()
+        };
+        link("仕事/評価", "別名");
+        link("仕事/秘密.md", "ただのメモ.md");
+        link("公開", "公開の別名");
+        set_hidden(root.path(), "仕事/評価", true).unwrap();
+        set_hidden(root.path(), "仕事/秘密.md", true).unwrap();
+        let mcp = McpVault::open(root.path()).unwrap();
+        assert!(mcp.read_note("別名/a.md").is_err());
+        assert!(mcp.read_note("ただのメモ.md").is_err());
+        assert!(mcp.create_note("新", None, Some("別名"), None).is_err());
+        assert!(mcp.read_note("公開の別名/b.md").is_ok()); // 隠していない先は読める
+        let listed: Vec<String> = mcp
+            .list_notes(None, None)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.path)
+            .collect();
+        assert!(
+            listed.iter().all(|path| path.starts_with("公開")),
+            "{listed:?}"
+        );
+        assert!(mcp
+            .search("合言葉")
+            .unwrap()
+            .iter()
+            .all(|hit| hit.path.starts_with("公開")));
+    }
+
+    /// 名指しで隠したのがリンクの側でも、実体を別の道から見せない（32-2）
+    #[test]
+    fn test_リンクの名前で隠しても_実体の道から見えない() {
+        let (root, _vault) = temp_vault();
+        note(root.path(), "仕事/評価/a.md", "# a\n");
+        std::os::unix::fs::symlink(root.path().join("仕事/評価"), root.path().join("別名"))
+            .unwrap();
+        set_hidden(root.path(), "別名", true).unwrap();
+        let mcp = McpVault::open(root.path()).unwrap();
+        assert!(mcp.read_note("別名/a.md").is_err());
+        assert!(mcp.read_note("仕事/評価/a.md").is_err());
     }
 }

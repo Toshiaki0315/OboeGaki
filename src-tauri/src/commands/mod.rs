@@ -121,6 +121,26 @@ pub(crate) fn follow_hidden(root: &str, from: &str, to: &str) {
     }
 }
 
+/// 隠してあったノートの写しができたら、写しも隠す（32-2）。道は絶対でも相対でもよい。
+/// 失敗しても写しは取り消さない（`follow_hidden` と同じ構え）
+pub(crate) fn hide_copy(root: &Path, from: &str, to: &str) {
+    let (Ok(from), Ok(to)) = (
+        crate::mcp::hidden_relative(root, from),
+        crate::mcp::hidden_relative(root, to),
+    ) else {
+        return;
+    };
+    // ゴミ箱の中の道は、元の場所で見る（`.trash/秘密.md` は元の `秘密.md`）
+    let origin = |path: &str| {
+        path.strip_prefix(&format!("{}/", crate::vault::TRASH_DIR))
+            .unwrap_or(path)
+            .to_string()
+    };
+    if let Err(error) = crate::mcp::hide_copy(root, &origin(&from), &origin(&to)) {
+        eprintln!(".mcp-ignore に写しを足せなかった: {error}");
+    }
+}
+
 /// vault ごとに 1 本の watcher と、自書き込みの無視リスト。
 /// 新しい vault を開いたら watcher を置き換える（drop で旧監視は止まる）。
 pub struct WatchState {
