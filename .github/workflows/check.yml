@@ -1,6 +1,8 @@
 # make check と同じ内容を CI で回す。
-# ランナーは macos-14（Apple Silicon）— 対象プラットフォームが macOS のみ
+# ランナーは macos-15（Apple Silicon）— 対象プラットフォームが macOS のみ
 # （ADR-0012）なので、Linux 用の WebKit 依存を入れるより速くて確実。
+# 古い版は GitHub が順に引退させる。無くなると赤くならず、1 秒で「cancelled」に
+# なって何も検査しない（macos-14 で 2026-11-20 から起きていた。31-11）
 name: check
 
 on:
@@ -10,7 +12,7 @@ on:
 
 jobs:
   check:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
 
