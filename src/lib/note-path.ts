@@ -46,3 +46,11 @@ export function nfcUnder(root: string, path: string): string {
   if (!path.startsWith(prefix)) return path;
   return prefix + path.slice(prefix.length).normalize("NFC");
 }
+
+/// フォルダが `from` から `to` へ動いたあとのパス。`from` そのものと、その中だけが
+/// 変わる。`replace` は使わない — 名前の `$&` が置き換えの記号に読まれる（32-17）
+export function movedUnder(path: string, from: string, to: string): string {
+  return path === from || path.startsWith(`${from}/`)
+    ? to + path.slice(from.length)
+    : path;
+}

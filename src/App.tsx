@@ -86,7 +86,7 @@ import {
 } from "./lib/handoff";
 import { finderTarget, TRASH_FOLDER } from "./lib/finder";
 import { APP_NAME } from "./lib/app-name";
-import { isLockedPath, noteStem } from "./lib/note-path";
+import { isLockedPath, movedUnder, noteStem } from "./lib/note-path";
 import {
   isHiddenFromMcp,
   relativeIn,
@@ -924,6 +924,14 @@ function App() {
     void handleDailyNote(day);
   }
 
+  /// フォルダが動いたら（`to` が null なら消えたら）、そこやその中のフォルダでの
+  /// 絞り込みを付け替える（32-14。古い名前が残ると一覧が空になる）
+  function followFolder(from: string, to: string | null) {
+    if (folderFilter === null) return;
+    const next = movedUnder(folderFilter, from, to ?? "");
+    if (next !== folderFilter) filterByFolder(to === null ? null : next);
+  }
+
   async function confirmFolderName(
     dialog: Extract<OpenDialog, { kind: "folder" }>,
     typed: string,
@@ -939,18 +947,18 @@ function App() {
         // 開いているノートがこの中なら、そのパスも変わる。改名と同じ手順で動かし
         // （書き切り・保存を止める・書き先を付け替える。24-1）、開き直して追いかける。
         // 以前は動かした**後**に書き切っていて、待っていた保存が旧フォルダに書いた
-        const inside = `${vaultRoot}/${dialog.folder}/`;
+        const inside = `${vaultRoot}/${dialog.folder}`;
         let renamed = dialog.folder;
-        if (currentPath?.startsWith(inside)) {
+        if (currentPath?.startsWith(`${inside}/`)) {
           const moved = await noteCommands.relocate(currentPath, async () => {
             renamed = await renameFolder(vaultRoot, dialog.folder, typed);
-            return currentPath.replace(inside, `${vaultRoot}/${renamed}/`);
+            return movedUnder(currentPath, inside, `${vaultRoot}/${renamed}`);
           });
           await openNote(moved);
         } else {
           renamed = await renameFolder(vaultRoot, dialog.folder, typed);
         }
-        if (folderFilter === dialog.folder) filterByFolder(renamed);
+        followFolder(dialog.folder, renamed);
         setStatus(`フォルダの名前を「${typed}」に変えました`);
       }
       await refresh();
@@ -1323,12 +1331,12 @@ function App() {
     if (!vaultRoot) return;
     try {
       // 開いているノートがこの中なら、改名と同じ手順で動かす（24-1）
-      const inside = `${vaultRoot}/${folder}/`;
+      const inside = `${vaultRoot}/${folder}`;
       let moved = folder;
-      if (currentPath?.startsWith(inside)) {
+      if (currentPath?.startsWith(`${inside}/`)) {
         const movedPath = await noteCommands.relocate(currentPath, async () => {
           moved = await moveFolder(vaultRoot, folder, into);
-          return currentPath.replace(inside, `${vaultRoot}/${moved}/`);
+          return movedUnder(currentPath, inside, `${vaultRoot}/${moved}`);
         });
         if (moved === folder) return;
         await openNote(movedPath);
@@ -1336,7 +1344,7 @@ function App() {
         moved = await moveFolder(vaultRoot, folder, into);
         if (moved === folder) return;
       }
-      if (folderFilter === folder) filterByFolder(moved);
+      followFolder(folder, moved);
       setStatus(`フォルダ「${folder}」を「${into || "直下"}」へ移しました`);
       await refresh();
     } catch (error) {
@@ -1355,7 +1363,7 @@ function App() {
     if (!ok) return;
     try {
       await deleteFolder(vaultRoot, folder);
-      if (folderFilter === folder) filterByFolder(null);
+      followFolder(folder, null);
       await refresh();
       setStatus(`フォルダ「${folder}」を削除しました`);
     } catch (error) {

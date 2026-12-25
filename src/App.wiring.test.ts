@@ -154,6 +154,24 @@ describe("App の配線", () => {
     }
   });
 
+  test("test_フォルダが動いたら_その中のフォルダでの絞り込みも付け替える（32-14）", () => {
+    // 「仕事/2026」で絞ったまま「仕事」の名前を変えると、古い名前が残って
+    // 一覧が空になっていた
+    for (const name of [
+      "confirmFolderName",
+      "handleMoveFolder",
+      "handleDeleteFolder",
+    ]) {
+      const start = source.indexOf(`async function ${name}(`);
+      expect(start, name).toBeGreaterThan(-1);
+      const body = source.slice(start, source.indexOf("\n  }\n", start));
+      expect(body, name).toContain("followFolder(");
+      expect(body, name).not.toMatch(/folderFilter ===/);
+      // 字面の置き換えは `$&` を含む名前で化ける（32-17）
+      expect(body, name).not.toContain("currentPath.replace(");
+    }
+  });
+
   test("test_全ノートを読む置換のコマンドはメインのスレッドで動かさない（24-5）", () => {
     // 同期のコマンドは Tauri がメインのスレッドで動かすので、走る間は窓が固まる
     const text = readFileSync(

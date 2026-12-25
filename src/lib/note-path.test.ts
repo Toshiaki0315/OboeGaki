@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   isLockedPath,
+  movedUnder,
   nfcUnder,
   noteFolder,
   noteLabel,
@@ -62,5 +63,19 @@ describe("施錠ノート（TASKS 13-2 / ADR-0062）", () => {
     expect(isLockedPath("/v/.md.enc")).toBe(false);
     expect(noteStem("/v/仕事/秘密.md.enc")).toBe("秘密");
     expect(noteLabel("/v", "/v/仕事/秘密.md.enc")).toBe("仕事/秘密");
+  });
+});
+
+describe("movedUnder", () => {
+  test("test_動いたフォルダそのものと_その中を付け替える（32-14）", () => {
+    expect(movedUnder("仕事", "仕事", "業務")).toBe("業務");
+    expect(movedUnder("仕事/2026/7月", "仕事", "業務")).toBe("業務/2026/7月");
+  });
+  test("test_名前が似ているだけのフォルダは触らない", () => {
+    expect(movedUnder("仕事2/a", "仕事", "業務")).toBe("仕事2/a");
+    expect(movedUnder("家/仕事", "仕事", "業務")).toBe("家/仕事");
+  });
+  test("test_名前に_$_があっても化けない（32-17）", () => {
+    expect(movedUnder("/v/a/n.md", "/v/a", "/v/$&-$1")).toBe("/v/$&-$1/n.md");
   });
 });
