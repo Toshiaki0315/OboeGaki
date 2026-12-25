@@ -288,6 +288,34 @@ describe("文字色の span", () => {
     const html = renderHtml('<span style="color: red">赤', "t");
     expect(html).not.toContain("<span style");
   });
+  // 色の付いた字の一部に別の色を付けると入れ子になる（32-6）。最初の `</span>` で
+  // 閉じていたので、内側の開きと外側の閉じが字のまま出た
+  test("test_色を重ねても_対になる閉じまでを色にする", () => {
+    const html = renderHtml(
+      '<span style="color: red">赤<span style="color: blue">青</span>**赤**</span>地',
+      "t",
+    );
+    expect(html).toContain(
+      '<span style="color:red">赤<span style="color:blue">青</span><strong>赤</strong></span>地',
+    );
+    expect(html).not.toContain("&lt;");
+  });
+  test("test_コードの中の閉じは_色の閉じにしない", () => {
+    const html = renderHtml(
+      '<span style="color: red">`</span>` の字</span>',
+      "t",
+    );
+    expect(html).toContain(
+      '<span style="color:red"><code>&lt;/span&gt;</code> の字</span>',
+    );
+  });
+  test("test_受けない_span_が中にあっても_外の色は対で閉じる", () => {
+    const html = renderHtml(
+      '<span style="color: red">赤<span class="x">字</span>赤</span>',
+      "t",
+    );
+    expect(html).toContain("字&lt;/span&gt;赤</span>");
+  });
 });
 
 // 埋め込み（ADR-0058）。HTML / PDF は中身を展開して埋める（読む側に元ノートは無い）

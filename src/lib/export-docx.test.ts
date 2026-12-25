@@ -61,6 +61,24 @@ describe("buildDocx", () => {
     expect(xml).toContain('<w:color w:val="E53935"/>');
   });
 
+  // 背景色だけの span は、外の字の色を消さない（32-6）
+  test("test_重ねた文字色は_それぞれの字の色になる", async () => {
+    const xml = await documentXml(
+      '<span style="color: #e53935">赤<span style="color: #1e88e5">青</span><span style="background-color: #ffff00">印</span>赤</span>地\n',
+    );
+    const runs = Array.from(xml.matchAll(/<w:r>.*?<\/w:r>/g), ([run]) => [
+      /<w:t[^>]*>([^<]*)</.exec(run)?.[1],
+      /<w:color w:val="([^"]*)"/.exec(run)?.[1],
+    ]);
+    expect(runs).toEqual([
+      ["赤", "E53935"],
+      ["青", "1E88E5"],
+      ["印", "E53935"],
+      ["赤", "E53935"],
+      ["地", undefined],
+    ]);
+  });
+
   test("test_front matter の title は表題に_front matter 自体は出さない", async () => {
     const xml = await documentXml("---\ntitle: 報告書\nid: x\n---\n本文\n");
     expect(xml).toContain('w:val="Title"');

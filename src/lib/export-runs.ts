@@ -69,7 +69,8 @@ export function inlinePieces(inline: Token): InlinePiece[] {
         break;
       case "color_span_open": {
         const parsed = parseColorSpan(String(child.attrGet("style") ?? ""));
-        push({ color: parsed?.color ? hexForPptx(parsed.color) : undefined });
+        const color = parsed?.color ? hexForPptx(parsed.color) : undefined;
+        push(color ? { color } : {}); // 背景だけの span は外の色を引き継ぐ
         break;
       }
       case "strong_close":

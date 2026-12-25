@@ -36,10 +36,44 @@ type InlineRule = Parameters<Md["inline"]["ruler"]["before"]>[2];
 
 const ASCII_WORD = /[A-Za-z0-9_]/;
 
-/// `::目立つ::` を <mark> にする独自インライン規則（エディタの Highlight と同じ記法）。
+const COLOR_SPAN_OPEN_RE = /^<span\s+style\s*=\s*"([^"]*)"\s*>/i;
+const SPAN_OPEN_RE = /^<span(?:\s[^>]*)?>/i;
+const SPAN_CLOSE_RE = /^<\/span\s*>/i;
+
+/// `from` から見て対になる `</span>` の範囲。入れ子は深さで数え、コードなどの中は
+/// 飛ばす（エディタの colorSpanAt と同じ見つけ方。32-6）。無ければ null
+function spanCloseFrom(
+  state: Parameters<InlineRule>[0],
+  from: number,
+): { from: number; to: number } | null {
+  const saved = state.pos;
+  let depth = 0;
+  let found: { from: number; to: number } | null = null;
+  state.pos = from;
+  while (state.pos < state.posMax) {
+    const at = state.pos;
+    if (state.src.charCodeAt(at) === 0x3c /* < */) {
+      const rest = state.src.slice(at);
+      const close = SPAN_CLOSE_RE.exec(rest);
+      if (close && depth === 0) {
+        found = { from: at, to: at + close[0].length };
+        break;
+      }
+      const tag = close ?? SPAN_OPEN_RE.exec(rest);
+      if (tag) {
+        depth += close ? -1 : 1;
+        state.pos = at + tag[0].length;
+        continue;
+      }
+    }
+    state.md.inline.skipToken(state);
+  }
+  state.pos = saved;
+  return found;
+}
+
 /// `<span style="color: …">…</span>` を、受けるものだけ組み直して通す
 /// （ADR-0061）。閉じが無い・受けない style は素の文字として逃がす
-const COLOR_SPAN_OPEN_RE = /^<span\s+style\s*=\s*"([^"]*)"\s*>/i;
 const colorSpanRule: InlineRule = (state, silent) => {
   const source = state.src;
   const start = state.pos;
@@ -49,8 +83,10 @@ const colorSpanRule: InlineRule = (state, silent) => {
   const color = parseColorSpan(opened[1]);
   if (!color) return false;
   const innerStart = start + opened[0].length;
-  const close = source.indexOf("</span>", innerStart);
-  if (close < 0) return false;
+  // 最初の `</span>` ではなく**対になる**閉じ（32-6。色を重ねると、内側の開きと
+  // 外側の閉じが字のまま出た）
+  const close = spanCloseFrom(state, innerStart);
+  if (!close) return false;
   if (!silent) {
     const open = state.push("color_span_open", "span", 1);
     open.attrSet("style", styleAttribute(color));
@@ -61,7 +97,7 @@ const colorSpanRule: InlineRule = (state, silent) => {
     // 再現した（見本づくりで発覚 2026-09-13）
     const inner: typeof state.tokens = [];
     state.md.inline.parse(
-      source.slice(innerStart, close),
+      source.slice(innerStart, close.from),
       state.md,
       state.env,
       inner,
@@ -69,10 +105,11 @@ const colorSpanRule: InlineRule = (state, silent) => {
     state.tokens.push(...inner);
     state.push("color_span_close", "span", -1);
   }
-  state.pos = close + "</span>".length;
+  state.pos = close.to;
   return true;
 };
 
+/// `::目立つ::` を <mark> にする独自インライン規則（エディタの Highlight と同じ記法）
 const highlightRule: InlineRule = (state, silent) => {
   const source = state.src;
   const start = state.pos;
