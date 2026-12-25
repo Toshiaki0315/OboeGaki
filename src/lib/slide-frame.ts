@@ -4,9 +4,18 @@
 // 数値がずれ、「プレビューでは収まっていたのに .pptx では溢れる」が起きて
 // 原因も追えなくなる。ここが唯一の置き場所の決め手。
 
-import { plainText, type SlideBlock } from "./slides";
+import {
+  cardsOf,
+  plainText,
+  type Card,
+  type Deck,
+  type SlideBlock,
+} from "./slides";
 import type { SlideMetrics } from "./slide-grid";
+import type { PptxSettings } from "./pptx-settings";
+import { dayValue } from "./day";
 import { wrapCount } from "./text-width";
+import { xmlSafeText } from "./xml-safe";
 
 /// 置き場所（インチ）。**中身は持たない** — 何を描くかは呼ぶ側が決める。
 export type Box = { x: number; y: number; w: number; h: number };
@@ -118,6 +127,8 @@ const GAP_IN = 0.12;
 /// 表のセルの上下の余白（PowerPoint の既定の内側余白ぶん）。行の高さは
 /// 字だけで決まらない — これを見ないと 4 行の表を 1 インチに押し込む
 const TABLE_CELL_PAD_IN = 0.1;
+/// 表のセルの左右の余白（片側。pptxgenjs の既定）
+const TABLE_CELL_SIDE_IN = 0.1;
 
 /// 1 枚ぶんの高さを見積もる（インチ）。**枠を置く側・枚を割る側（8-5）・
 /// 見張り（CFG-70）が同じ物差しを使う** — 別々に測ると「割ったのに溢れて
@@ -134,15 +145,14 @@ export function estimateHeightIn(
   let total = 0;
   for (const block of blocks) {
     if (block.kind === "code") {
-      const lines = block.text.split("\n").length;
+      // 長い行は枠の中で折り返す（32-8。行の数だけを見て溢れを見落としていた）
+      const inner = widthIn - (metrics.sizes.codeMargin * 2) / 72;
+      const lines = wrapCount(block.text, inner, metrics.points.code, true);
       total += (lines * metrics.points.code * LINE) / 72 + GAP_IN * 2;
       continue;
     }
     if (block.kind === "table") {
-      total +=
-        block.rows.length *
-          ((metrics.points.table * LINE) / 72 + TABLE_CELL_PAD_IN) +
-        GAP_IN;
+      total += tableHeightIn(block.rows, widthIn, metrics) + GAP_IN;
       continue;
     }
     const points =
@@ -151,6 +161,101 @@ export function estimateHeightIn(
     total += (lines * points * LINE) / 72 + GAP_IN;
   }
   return total;
+}
+
+/// 表の高さ。列は同じ幅で割られ、**行の高さはいちばん折り返すセル**で決まる（32-8）
+function tableHeightIn(
+  rows: Extract<SlideBlock, { kind: "table" }>["rows"],
+  widthIn: number,
+  metrics: SlideMetrics,
+): number {
+  const columns = Math.max(1, ...rows.map((row) => row.length));
+  const inner = widthIn / columns - TABLE_CELL_SIDE_IN * 2;
+  const points = metrics.points.table;
+  let total = 0;
+  for (const row of rows) {
+    const lines = Math.max(
+      1,
+      ...row.map((cell) => wrapCount(plainText(cell), inner, points)),
+    );
+    total += (lines * points * LINE) / 72 + TABLE_CELL_PAD_IN;
+  }
+  return total;
+}
+
+/// 1 枚の本文に要る高さ。言語の札（`labelCode`）のぶんも数える（32-8）
+export function bodyNeedIn(
+  blocks: readonly SlideBlock[],
+  layout: BodyLayout,
+  labelCode: boolean,
+  metrics: SlideMetrics,
+): number {
+  const labels = blocks.filter(
+    (block) => block.kind === "code" && labelCode && block.language,
+  ).length;
+  return estimateHeightIn(blocks, layout.bodyW, metrics) + labels * LABEL_H;
+}
+
+/// 横並びの箱（TASKS 5-4）の置き場所。中の見出しと本文の枠も持つ
+export type CardFrame = { card: Card; box: Box; heading: Box; body: Box };
+
+/// 小見出しごとの箱を並べる。箱にしない枚は null。
+///
+/// **箱は同じ幅で割る** — 中身の量で幅を変えると、資料ごとに並びが揺れて
+/// 落ち着かない。**縦の用紙では縦に積む**（GR-04）。横に 3 つ並べると 1 つが
+/// 細長い帯になって、字が縦 1 列で落ちてくる。
+///
+/// **箱に入りきらない量なら箱にしない**（32-8）。以前は全幅で測っていて、箱から
+/// 溢れても見張りが黙っていた。縦に流せば、収まらないぶんは次の枚へ送れる
+export function cardFrames(
+  blocks: readonly SlideBlock[],
+  sheet: SlideMetrics,
+): CardFrame[] | null {
+  const cards = cardsOf(blocks);
+  if (!cards) return null;
+  const gap = sheet.gutter * 1.5;
+  const stacked = sheet.height > sheet.width;
+  const room = sheet.bodyH - sheet.gutter * 2;
+  const share = (total: number) =>
+    (total - gap * (cards.length - 1)) / cards.length;
+  const w = stacked ? sheet.contentW : share(sheet.contentW);
+  const h = stacked ? share(room) : room;
+  const frames = cards.map((card, index) => {
+    const x = sheet.margin + (stacked ? 0 : (w + gap) * index);
+    const y = sheet.bodyTop + (stacked ? (h + gap) * index : 0);
+    const inner = {
+      x: x + sheet.sizes.cardPad,
+      w: w - sheet.sizes.cardPad * 2,
+    };
+    // 見出しの下から本文を置く。別々の倍率で決めると、縦の用紙で重なった（32-8）
+    const headingY = y + sheet.gutter;
+    const bodyY = headingY + sheet.sizes.cardHeadingH + sheet.gutter / 4;
+    return {
+      card,
+      box: { x, y, w, h },
+      heading: { ...inner, y: headingY, h: sheet.sizes.cardHeadingH },
+      body: { ...inner, y: bodyY, h: y + h - sheet.gutter - bodyY },
+    };
+  });
+  const fits = frames.every(
+    ({ card, heading, body }) =>
+      wrapCount(plainText(card.heading), heading.w, sheet.points.heading) ===
+        1 && estimateHeightIn(card.blocks, body.w, sheet) <= body.h,
+  );
+  return fits ? frames : null;
+}
+
+/// フッタに出す字。**空なら題名**（今までどおり）。日付は末尾に足す。
+export function footerText(
+  deck: Deck,
+  footer: PptxSettings["footer"],
+  today = new Date(),
+): string {
+  // 設定から来る字も XML に入る。制御文字を落とす（24-4）
+  const base = xmlSafeText(footer.text) || deck.title;
+  if (!footer.showDate) return base;
+  const day = dayValue(today);
+  return base ? `${base}　${day}` : day;
 }
 
 /// 本文の枠を上から順に置く。`pptx.ts` もプレビューもこれを描く。

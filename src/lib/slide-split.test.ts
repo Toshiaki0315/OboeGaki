@@ -57,6 +57,20 @@ describe("CFG-42 箇条書きの上限", () => {
 });
 
 describe("CFG-46 溢れは許さない（詳しくでも割る）", () => {
+  it("test_横並びの箱に収まるなら_縦に積むと溢れる量でも割らない（32-8）", () => {
+    const card = (name: string) =>
+      `### ${name}\n\n${"短い段落。\n\n".repeat(6)}`;
+    const deck = run(`## A\n\n${card("一")}${card("二")}${card("三")}`);
+    expect(deck.slides).toHaveLength(1);
+  });
+
+  it("test_箱に収まらない量は_縦に流して割る", () => {
+    const card = (name: string) =>
+      `### ${name}\n\n${"説明の文がここに入ります。".repeat(40)}\n\n`;
+    const deck = run(`## A\n\n${card("一")}${card("二")}${card("三")}`);
+    expect(deck.slides.length).toBeGreaterThan(1);
+  });
+
   const long = `## A\n\n${Array.from({ length: 12 }, (_, i) => `${"あ".repeat(200)}${i}`).join("\n\n")}\n`;
 
   it("test_収まらない枚は割る", () => {

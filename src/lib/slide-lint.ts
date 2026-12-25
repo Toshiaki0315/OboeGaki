@@ -9,11 +9,7 @@
 
 import type { Deck } from "./slides";
 import type { SlideMetrics } from "./slide-grid";
-import { bodyLayout, estimateHeightIn } from "./slide-frame";
-
-// 見積もりは置き場所の決め手（slide-frame）と同じもの。割る側（slide-split）
-// はここから読んでいるので、入口として残す
-export { estimateHeightIn };
+import { bodyLayout, bodyNeedIn, cardFrames } from "./slide-frame";
 
 export type Overflow = {
   /// 何枚目か（表紙を 1 枚目として数える）。
@@ -29,6 +25,8 @@ export type Overflow = {
 export function overflowingSlides(
   deck: Deck,
   metrics: SlideMetrics,
+  /// 言語の札を出すか（CFG-73。札のぶん場所を取る）
+  labelCode = true,
 ): Overflow[] {
   const found: Overflow[] = [];
   // 表紙があるぶん、番号を 1 つずらす（画面の言い方と合わせる）
@@ -38,13 +36,15 @@ export function overflowingSlides(
     // 本文に使える幅と高さは `slide-frame.ts` が決める（画像があるとき・
     // 縦の用紙のときで変わる）
     const layout = bodyLayout(metrics, slide.images.length);
-    const needIn = estimateHeightIn(slide.blocks, layout.bodyW, metrics);
+    // 横並びの箱は、入りきるときだけ箱になる（箱の幅で測ってある）
+    if (slide.images.length === 0 && cardFrames(slide.blocks, metrics)) return;
+    const needIn = bodyNeedIn(slide.blocks, layout, labelCode, metrics);
     if (needIn > layout.bodyH) {
       found.push({
         index: at + offset + 1,
         title: slide.title,
         needIn,
-        roomIn: metrics.bodyH,
+        roomIn: layout.bodyH,
       });
     }
   });

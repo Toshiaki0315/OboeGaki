@@ -9,17 +9,30 @@
 // **ただし当たると言わない**（PV-05）。字の幅は近似（`text-width.ts`）で、
 // 本物の書体で組むのは出力先の PowerPoint。**形と収まり具合の目安**まで。
 
-import { type Slide, UNTITLED } from "./slides";
+import { plainText, type Slide, UNTITLED } from "./slides";
 import { slideMetrics } from "./slide-grid";
-import { bodyFrames, bodyLayout, LABEL_H, type Frame } from "./slide-frame";
+import {
+  bodyFrames,
+  bodyLayout,
+  cardFrames,
+  footerText,
+  type Frame,
+} from "./slide-frame";
 import type { PptxSettings } from "./pptx-settings";
 import { buildDeck } from "./slide-split";
 
-/// 画面に出す枠。本文の枠（`slide-frame`）に、題と表紙と画像を足したもの。
+/// 画面に出す枠。本文の枠（`slide-frame`）に、題と表紙と画像と横並びの箱を足したもの。
 export type PreviewFrame =
   | Frame
   | {
-      kind: "title" | "cover" | "subtitle" | "image" | "footer";
+      kind:
+        | "title"
+        | "cover"
+        | "subtitle"
+        | "image"
+        | "footer"
+        | "card"
+        | "cardHeading";
       text: string;
       x: number;
       y: number;
@@ -73,7 +86,9 @@ export function previewOf(markdown: string, settings: PptxSettings): Preview {
   }
   for (const slide of deck.slides) {
     if (pages.length >= MAX_PAGES) break;
-    pages.push(pageOf(slide, sheet, settings));
+    pages.push(
+      pageOf(slide, sheet, settings, footerText(deck, settings.footer)),
+    );
   }
   return { widthIn: sheet.width, heightIn: sheet.height, pages };
 }
@@ -82,6 +97,7 @@ function pageOf(
   slide: Slide,
   sheet: ReturnType<typeof slideMetrics>,
   settings: PptxSettings,
+  footer: string,
 ): PreviewPage {
   if (slide.kind === "section") {
     return {
@@ -93,13 +109,15 @@ function pageOf(
           x: sheet.margin,
           y: sheet.height / 2 - sheet.titleH / 2,
           w: sheet.width - sheet.margin * 2,
-          h: sheet.titleH * 1.4,
+          h: sheet.sizes.dividerH,
         },
       ],
     };
   }
   // 本文と画像の割り方は書き出しと同じ（GR-04 の縦積みもここで決まる）
   const layout = bodyLayout(sheet, slide.images.length);
+  const cards =
+    slide.images.length === 0 ? cardFrames(slide.blocks, sheet) : null;
   const frames: PreviewFrame[] = [
     {
       kind: "title",
@@ -109,26 +127,32 @@ function pageOf(
       w: sheet.width - sheet.margin * 2,
       h: sheet.titleH,
     },
-    ...bodyFrames(
-      slide.blocks,
-      layout,
-      settings.decoration.codeLanguageLabel,
-      sheet,
-    ),
+    ...(cards
+      ? cards.flatMap(({ card, box, heading, body }): PreviewFrame[] => [
+          { kind: "card", text: "", ...box },
+          { kind: "cardHeading", text: plainText(card.heading), ...heading },
+          { kind: "flow", blocks: card.blocks, ...body },
+        ])
+      : bodyFrames(
+          slide.blocks,
+          layout,
+          settings.decoration.codeLanguageLabel,
+          sheet,
+        )),
   ];
   slide.images.forEach((image, index) => {
     const box = layout.images[index];
     if (!box) return;
     frames.push({ kind: "image", text: image.alt, ...box });
   });
-  if (settings.footer.pageNumber || settings.footer.text) {
+  if (settings.footer.pageNumber || footer) {
     frames.push({
       kind: "footer",
-      text: settings.footer.text,
+      text: footer,
       x: sheet.margin,
       y: sheet.footerY,
       w: sheet.width - sheet.margin * 2,
-      h: LABEL_H,
+      h: sheet.sizes.footerH,
     });
   }
   return { title: slide.title, frames };

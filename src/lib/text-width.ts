@@ -17,6 +17,7 @@
 // | 欧文の並（英数字の多く）     | 0.55  |
 // | 欧文の細い字（i l 1 . , …）  | 0.28  |
 // | 空白                         | 0.28  |
+// | 等幅の書体の英数字と空白     | 0.60  |
 
 /// 安全のぶん（MEAS-10 の +12% を全部に掛ける）。**多めに見積もる** —
 /// 溢れていないと言って溢れるほうが、逆より困る。
@@ -26,15 +27,17 @@ const WIDE = 1;
 const BOLDISH = 0.85;
 const NORMAL = 0.55;
 const NARROW = 0.28;
+const MONO = 0.6;
 
 const NARROW_CHARS = new Set([..."iIl1.,;:'`|!()[]{}/\\ "]);
 const BOLDISH_CHARS = new Set([..."MWmw@%&#"]);
 
 /// 1 文字の幅（em）。**コードポイントで見る**（絵文字を 2 つに割らない）。
-function widthOf(char: string): number {
+function widthOf(char: string, mono = false): number {
   const code = char.codePointAt(0) ?? 0;
   // ASCII より上は全角として扱う（和文・記号・絵文字）。**多めに倒す**
   if (code > 0x2e80 || code === 0x00a5) return WIDE;
+  if (mono) return MONO;
   if (NARROW_CHARS.has(char)) return NARROW;
   if (BOLDISH_CHARS.has(char)) return BOLDISH;
   return NORMAL;
@@ -57,23 +60,25 @@ function isBreakable(char: string): boolean {
 /// 幅 `widthIn` に収めたときの行数。**枠の高さを決めるのに使う。**
 ///
 /// 幅が 0 以下のときは 1 行として答える（呼び出し側に 0 除算を配らない）。
+/// `mono` は等幅の書体で組む字（コード）。
 export function wrapCount(
   text: string,
   widthIn: number,
   points: number,
+  mono = false,
 ): number {
   if (widthIn <= 0) return 1;
   const perEm = (points * SAFETY) / 72;
   const budget = widthIn / perEm; // 1 行に入る em の数
   let lines = 0;
   for (const paragraph of text.split("\n")) {
-    lines += countLine(paragraph, budget);
+    lines += countLine(paragraph, budget, mono);
   }
   return Math.max(1, lines);
 }
 
 /// 1 段落ぶんの行数。
-function countLine(text: string, budget: number): number {
+function countLine(text: string, budget: number, mono: boolean): number {
   if (!text) return 1;
   let lines = 1;
   let used = 0;
@@ -88,7 +93,7 @@ function countLine(text: string, budget: number): number {
     word = 0;
   };
   for (const char of text) {
-    const width = widthOf(char);
+    const width = widthOf(char, mono);
     if (isBreakable(char)) {
       flush();
       if (used + width > budget && used > 0) {

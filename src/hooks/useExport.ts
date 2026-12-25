@@ -275,7 +275,11 @@ export function useExport(input: ExportInput) {
       const over =
         pptxSettings.advanced.lintLevel === "off"
           ? []
-          : overflowingSlides(deck, metrics);
+          : overflowingSlides(
+              deck,
+              metrics,
+              pptxSettings.decoration.codeLanguageLabel,
+            );
       if (over.length > 0 && pptxSettings.advanced.lintLevel === "strict") {
         onStatus(
           `${over.length} 枚で文字が収まらないかもしれません（${over

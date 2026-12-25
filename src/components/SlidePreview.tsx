@@ -30,11 +30,12 @@ export function SlidePreview({
         if (frame.kind === "code" || frame.kind === "table") {
           return <rect key={index} {...box} className={`sp-${frame.kind}`} />;
         }
-        if (frame.kind === "image") {
-          return <rect key={index} {...box} className="sp-image" />;
+        if (frame.kind === "image" || frame.kind === "card") {
+          return <rect key={index} {...box} className={`sp-${frame.kind}`} />;
         }
         if (frame.kind === "flow") {
           // 段落は線で表す（読ませるためではなく、量を見せるため）
+          if (frame.blocks.length === 0) return null; // 見出しだけの箱
           const lines = Math.max(1, Math.min(12, frame.blocks.length * 2));
           return (
             <g key={index}>

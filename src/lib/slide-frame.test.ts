@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   bodyFrames,
   bodyLayout,
+  cardFrames,
   estimateHeightIn,
   LABEL_H,
   placeImage,
@@ -138,6 +139,48 @@ describe("bodyFrames（枠は中身の分だけ。実機報告 2026-09-08）", (
     const frames = bodyFrames(blocks, layout, false, sheet);
     const total = frames.reduce((sum, f) => sum + f.h, 0);
     expect(total).toBeCloseTo(estimateHeightIn(blocks, layout.bodyW, sheet), 6);
+  });
+});
+
+describe("cardFrames（横並びの箱。32-8）", () => {
+  const cardsIn = (body: string, preset: PptxSettings["page"]["preset"]) => {
+    const { blocks } = splitDeck(`## A\n\n${body}`).slides[0];
+    return cardFrames(blocks, sheetOf(preset));
+  };
+  const two = (left: string, right: string) =>
+    `### 左\n\n${left}\n\n### 右\n\n${right}\n`;
+
+  it("test_箱は本文の高さの中に_重ならずに並ぶ", () => {
+    for (const preset of ["16:9", "a4-portrait"] as const) {
+      const sheet = sheetOf(preset);
+      const cards = cardsIn(two("短い文。", "短い文。"), preset)!;
+      expect(cards).toHaveLength(2);
+      for (const { box, heading, body } of cards) {
+        expect(box.y + box.h).toBeLessThanOrEqual(sheet.bodyTop + sheet.bodyH);
+        expect(heading.y + heading.h).toBeLessThanOrEqual(body.y + 0.001);
+        expect(body.y + body.h).toBeLessThanOrEqual(box.y + box.h + 0.001);
+      }
+      const [a, b] = cards.map((card) => card.box);
+      expect(a.x + a.w <= b.x || a.y + a.h <= b.y).toBe(true);
+    }
+  });
+
+  it("test_箱の幅で測って入りきらなければ_箱にしない（縦に流す）", () => {
+    const long = "説明の文がここに入ります。".repeat(24);
+    const sheet = sheetOf("16:9");
+    // 全幅なら 1 枚に収まる量でも、半分の幅の箱からは溢れる
+    const { blocks } = splitDeck(`## A\n\n${two(long, "短い。")}`).slides[0];
+    expect(estimateHeightIn(blocks, sheet.contentW, sheet)).toBeLessThan(
+      sheet.bodyH,
+    );
+    expect(cardFrames(blocks, sheet)).toBeNull();
+  });
+
+  it("test_箱の見出しが_1_行に入らなければ_箱にしない", () => {
+    const { blocks } = splitDeck(
+      `## A\n\n### ${"長い見出し".repeat(12)}\n\n文。\n\n### 右\n\n文。\n`,
+    ).slides[0];
+    expect(cardFrames(blocks, sheetOf("16:9"))).toBeNull();
   });
 });
 

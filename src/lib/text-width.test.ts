@@ -55,6 +55,15 @@ describe("wrapCount", () => {
     expect(wrapCount("a".repeat(200), 1, PT12)).toBeGreaterThan(1);
   });
 
+  it("test_等幅では_どの英字も同じ幅で数える（32-8）", () => {
+    // ふつうの書体では細い字も、等幅では場所を取る
+    const thin = "i.l,".repeat(30);
+    expect(wrapCount(thin, 6, PT12, true)).toBeGreaterThan(
+      wrapCount(thin, 6, PT12),
+    );
+    expect(wrapCount("a b", 4, PT12, true)).toBe(1);
+  });
+
   it("test_改行はそのまま行を分ける", () => {
     expect(wrapCount("あ\nい\nう", 4, PT12)).toBe(3);
   });

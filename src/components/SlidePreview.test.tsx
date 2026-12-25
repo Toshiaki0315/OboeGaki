@@ -16,6 +16,19 @@ describe("SlidePreview", () => {
     ).toBeTruthy();
   });
 
+  test("test_横並びの箱を_箱の数だけ描く（32-8）", () => {
+    const view = previewOf(
+      "## A\n\n### 一\n\n文\n\n### 二\n",
+      DEFAULT_PPTX_SETTINGS,
+    );
+    const { container } = render(
+      <SlidePreview page={view.pages[0]} view={view} />,
+    );
+    expect(container.querySelectorAll(".sp-card")).toHaveLength(2);
+    // 中身の無い箱には本文の線を引かない（題だけの箱）
+    expect(container.querySelectorAll(".sp-line")).toHaveLength(2);
+  });
+
   test("test_紙の縦横比は用紙に従う", () => {
     const view = previewOf(SAMPLE_DECKS[0].markdown, DEFAULT_PPTX_SETTINGS);
     render(<SlidePreview page={view.pages[0]} view={view} />);

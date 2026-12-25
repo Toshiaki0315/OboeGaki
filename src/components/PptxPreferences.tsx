@@ -71,7 +71,11 @@ export function PptxPreferences({
     if (!text.trim()) return null;
     const metrics = slideMetrics(pptxSettings);
     const deck = buildDeck(text, pptxSettings, metrics);
-    return overflowingSlides(deck, metrics);
+    return overflowingSlides(
+      deck,
+      metrics,
+      pptxSettings.decoration.codeLanguageLabel,
+    );
   }, [noteText, pptxSettings]);
 
   /// 「載らなかった本文を残す」の切り替え（CFG-60 / CFG-62）。

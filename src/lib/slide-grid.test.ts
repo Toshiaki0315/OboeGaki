@@ -116,7 +116,6 @@ describe("slideMetrics（GR-01 / GR-02 / CFG-38）", () => {
       cardRadius: 0.08,
       cardPad: 0.2,
       cardHeadingH: 0.5,
-      cardBodyInset: 0.95,
       captionPad: 0.1,
       labelGap: 0.02,
       codeMargin: 8,

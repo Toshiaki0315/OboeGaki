@@ -11,8 +11,7 @@ import type { Deck, Slide, SlideBlock } from "./slides";
 import { plainText, diagramsAsImages, splitDeck } from "./slides";
 import type { SlideMetrics } from "./slide-grid";
 import type { PptxSettings } from "./pptx-settings";
-import { estimateHeightIn } from "./slide-lint";
-import { bodyLayout } from "./slide-frame";
+import { bodyLayout, bodyNeedIn, cardFrames } from "./slide-frame";
 
 /// 設定に合わせて枚を割り直す。**扉と表紙は触らない。**
 export function splitForDensity(
@@ -51,6 +50,11 @@ function splitOne(
     }
   }
   const layout = bodyLayout(metrics, slide.images.length);
+  // 横並びの箱に収まるなら、縦に積むと溢れる量でも 1 枚でよい（32-8）
+  const fits = (page: SlideBlock[]) =>
+    (slide.images.length === 0 && cardFrames(page, metrics) !== null) ||
+    bodyNeedIn(page, layout, settings.decoration.codeLanguageLabel, metrics) <=
+      layout.bodyH;
 
   // 1 枚ぶんずつ詰めていく。**必ず 1 つは載せる** — 載せられないものが
   // あっても、そこで止まると枚が無限に増える
@@ -66,9 +70,7 @@ function splitOne(
     const next = [...page, block];
     const tooMany =
       block.kind === "bullet" && bullets + 1 > Math.max(1, maxBulletItems);
-    const tooTall =
-      page.length > 0 &&
-      estimateHeightIn(next, layout.bodyW, metrics) > layout.bodyH;
+    const tooTall = page.length > 0 && !fits(next);
     if (tooMany || tooTall) flush();
     page.push(block);
     if (block.kind === "bullet") bullets += 1;

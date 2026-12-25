@@ -131,8 +131,6 @@ export type SlideMetrics = {
     cardPad: number;
     /// カードの見出しの高さ
     cardHeadingH: number;
-    /// カードの本文の高さから引くぶん（見出しと上下の余白）
-    cardBodyInset: number;
     /// 絵の説明の上下の余白
     captionPad: number;
     /// コードの言語名の札とコードの隙間
@@ -160,7 +158,6 @@ const BASE_SIZES = {
   dividerH: 1.4,
   cardRadius: 0.08,
   cardHeadingH: 0.5,
-  cardBodyInset: 0.95,
   captionPad: 0.1,
   labelGap: 0.02,
 } as const;

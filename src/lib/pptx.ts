@@ -15,8 +15,6 @@
 import { CODE_RUN_COLORS, type CodeRun } from "./export-code";
 import { codeKey } from "./export-html";
 import {
-  cardsOf,
-  type Card,
   type Deck,
   type Run,
   type SlideBlock,
@@ -29,14 +27,15 @@ import { slideMetrics, type SlideMetrics } from "./slide-grid";
 import {
   bodyFrames,
   bodyLayout,
+  cardFrames,
+  footerText,
   LABEL_H,
+  type CardFrame,
   placeImage,
   type BodyLayout,
 } from "./slide-frame";
 import { dataUrlDimensions } from "./image-bytes";
 import { DEFAULT_PPTX_SETTINGS } from "./pptx-settings";
-import { dayValue } from "./day";
-import { xmlSafeText } from "./xml-safe";
 import { escapeHtml } from "./html-escape";
 
 /// 用紙の名前（`defineLayout` に渡す。GR-06）
@@ -73,15 +72,6 @@ export const DEFAULT_PPTX_OPTIONS: PptxOptions = {
   decoration: { imageCaption: false, codeLanguageLabel: true },
   metrics: slideMetrics(DEFAULT_PPTX_SETTINGS),
 };
-
-/// フッタに出す字。**空なら題名**（今までどおり）。日付は末尾に足す。
-function footerText(deck: Deck, options: PptxOptions): string {
-  // 設定から来る字も XML に入る。制御文字を落とす（24-4）
-  const base = xmlSafeText(options.footer.text) || deck.title;
-  if (!options.footer.showDate) return base;
-  const day = dayValue(options.today ?? new Date());
-  return base ? `${base}　${day}` : day;
-}
 
 export async function buildPptx(
   deck: Deck,
@@ -128,11 +118,11 @@ export async function buildPptx(
           line: { color: "bg2", width: 0.75 },
         },
       },
-      ...(footerText(deck, options)
+      ...(footerText(deck, options.footer, options.today)
         ? [
             {
               text: {
-                text: footerText(deck, options),
+                text: footerText(deck, options.footer, options.today),
                 options: {
                   x: sheet.margin,
                   y: sheet.footerY,
@@ -219,7 +209,7 @@ export async function buildPptx(
     const images = await embedImages(slide.images, resolveImage);
     const layout = bodyLayout(sheet, images.length);
     // 小見出しが 2 つ以上あれば横並びの箱にする（TASKS 5-4）
-    const cards = images.length === 0 ? cardsOf(slide.blocks) : null;
+    const cards = images.length === 0 ? cardFrames(slide.blocks, sheet) : null;
     if (cards) placeCards(page, cards, theme, sheet);
     else
       placeBlocks(
@@ -313,36 +303,16 @@ function textRun(run: Run, base: object, theme: SlideTheme) {
   };
 }
 
-/// 横並びの箱（TASKS 5-4）。**箱は同じ幅で割る** — 中身の量で幅を変えると、
-/// 資料ごとに並びが揺れて落ち着かない。
+/// 横並びの箱（TASKS 5-4）を描く。置き場所は `slide-frame.ts` の cardFrames
 function placeCards(
   page: Page,
-  cards: Card[],
+  frames: CardFrame[],
   theme: SlideTheme,
   sheet: SlideMetrics,
 ): void {
-  const gap = sheet.gutter * 1.5;
-  // **縦の用紙では縦に積む**（GR-04）。横に 3 つ並べると 1 つが細長い帯に
-  // なって、字が縦 1 列で落ちてくる
-  const stacked = sheet.height > sheet.width;
-  const width = stacked
-    ? sheet.width - sheet.margin * 2
-    : (sheet.width - sheet.margin * 2 - gap * (cards.length - 1)) /
-      cards.length;
-  const available = sheet.bodyH - sheet.gutter * 2;
-  const height = stacked
-    ? (available - gap * (cards.length - 1)) / cards.length
-    : available;
-  cards.forEach((card, index) => {
-    const left = stacked ? sheet.margin : sheet.margin + (width + gap) * index;
-    const top = stacked
-      ? sheet.bodyTop + (height + gap) * index
-      : sheet.bodyTop;
+  for (const { card, box, heading, body } of frames) {
     page.addShape("roundRect", {
-      x: left,
-      y: top,
-      w: width,
-      h: height,
+      ...box,
       fill: { color: "bg2" },
       rectRadius: sheet.sizes.cardRadius,
     });
@@ -360,25 +330,11 @@ function placeCards(
           theme,
         ),
       ),
-      {
-        x: left + sheet.sizes.cardPad,
-        y: top + sheet.gutter,
-        w: width - sheet.sizes.cardPad * 2,
-        h: sheet.sizes.cardHeadingH,
-        valign: "top",
-      },
+      { ...heading, valign: "top" },
     );
-    const body = flowRuns(card.blocks, theme, sheet);
-    if (body.length > 0) {
-      page.addText(body, {
-        x: left + sheet.sizes.cardPad,
-        y: top + sheet.gutter * 3.75,
-        w: width - sheet.sizes.cardPad * 2,
-        h: height - sheet.sizes.cardBodyInset,
-        valign: "top",
-      });
-    }
-  });
+    const runs = flowRuns(card.blocks, theme, sheet);
+    if (runs.length > 0) page.addText(runs, { ...body, valign: "top" });
+  }
 }
 
 /// 文章・箇条書き・小見出しを 1 つの枠に流す形に直す。
