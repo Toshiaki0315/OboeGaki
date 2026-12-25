@@ -129,4 +129,26 @@ describe("HistoryDialog", () => {
       ).disabled,
     ).toBe(true);
   });
+
+  test("test_同じ本文なら「違いはありません」と言う（32-13）", async () => {
+    setup(ENTRIES, TEXTS["h/a.md"]);
+    fireEvent.click(screen.getByText("2026-09-07 10:00"));
+    expect(await screen.findByText("違いはありません")).toBeTruthy();
+    expect(screen.queryByText(/行は同じ/)).toBeNull();
+  });
+
+  test("test_読めない版は空の本文として比べず_読めないと言う（32-13）", async () => {
+    render(
+      <HistoryDialog
+        entries={ENTRIES}
+        currentText={"見出し\n"}
+        readVersion={() => Promise.reject(new Error("読めない"))}
+        onRestore={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText("2026-09-07 10:00"));
+    expect(await screen.findByText(/この版を読めませんでした/)).toBeTruthy();
+    expect(document.querySelector(".diff-add")).toBeNull();
+  });
 });

@@ -4,7 +4,7 @@
 // 版を選ぶと**差分**を出す（ADR-0054）。何が変わったか分からないと「戻すか」
 // を決められない。比べる相手は「今の本文」か「1 つ前の版」。
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { diffLines, foldSame } from "../lib/diff";
 import type { HistoryEntry } from "../lib/ipc";
 import { Dialog } from "./Dialog";
@@ -31,7 +31,9 @@ export function HistoryDialog({
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [compare, setCompare] = useState<Compare>("current");
-  const [texts, setTexts] = useState<Record<string, string>>({});
+  /// 読んだ版の本文。読めなかった版は null（空の本文として比べると、全部が
+  /// 足されたように見える。32-13）
+  const [texts, setTexts] = useState<Record<string, string | null>>({});
 
   const chosen = selected === null ? null : entries[selected];
   // 一覧は新しい順なので「1 つ前の版」は次の要素
@@ -50,7 +52,9 @@ export function HistoryDialog({
         .then((text) =>
           setTexts((current) => ({ ...current, [entry.path]: text })),
         )
-        .catch(() => setTexts((current) => ({ ...current, [entry.path]: "" })));
+        .catch(() =>
+          setTexts((current) => ({ ...current, [entry.path]: null })),
+        );
     }
     // texts は増えるだけ。読んだものを鍵に再入しない
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -59,14 +63,19 @@ export function HistoryDialog({
   // 差分は**古い側 → 新しい側**で見る（足された行が緑）。「今の本文」なら
   // 版 → 今、「1 つ前の版」なら前の版 → この版
   const chosenText = chosen ? texts[chosen.path] : undefined;
-  const pair: [string | undefined, string | undefined] =
+  const [before, after] =
     compare === "current"
       ? [chosenText, currentText]
       : [previous ? texts[previous.path] : undefined, chosenText];
-  const rows =
-    pair[0] !== undefined && pair[1] !== undefined
-      ? foldSame(diffLines(pair[0], pair[1]))
-      : null;
+  const unreadable = before === null || after === null;
+  // 描き直すたびに比べ直さない
+  const lines = useMemo(
+    () =>
+      typeof before === "string" && typeof after === "string"
+        ? diffLines(before, after)
+        : null,
+    [before, after],
+  );
 
   return (
     <Dialog
@@ -118,13 +127,15 @@ export function HistoryDialog({
               1 つ前の版と比べる
             </button>
           </div>
-          {rows === null ? (
+          {unreadable ? (
+            <p className="no-hits">この版を読めませんでした</p>
+          ) : lines === null ? (
             <p className="no-hits">読み込み中…</p>
-          ) : rows.length === 0 ? (
+          ) : lines.every((line) => line.kind === "same") ? (
             <p className="no-hits">違いはありません</p>
           ) : (
             <pre className="diff-view">
-              {rows.map((row, index) =>
+              {foldSame(lines).map((row, index) =>
                 row.kind === "skip" ? (
                   <span key={index} className="diff-skip">
                     … {row.count} 行は同じ …{"\n"}
