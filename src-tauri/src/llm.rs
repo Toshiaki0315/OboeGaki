@@ -135,8 +135,12 @@ pub struct Generation<'a> {
     pub keep_alive: &'a str,
 }
 
+/// 終わりの印（`"done":true`）が来ないまま切れたときの言葉
+const CUT_OFF: &str = "答えの途中で接続が切れました";
+
 /// 生成する。流れてきたぶんは `on_chunk` へ渡す（**黙って待たせない**）。
 /// `should_stop` が真を返したら、そこまでで切り上げる（L-1「止める」）。
+/// 200 で流し始めたあとの断りと、終わりの印の無い切断は失敗にする（34-2）
 pub fn generate(
     order: Generation<'_>,
     on_chunk: impl FnMut(&str),
@@ -168,6 +172,8 @@ pub fn generate_on(
     })
     .to_string();
     let mut answer = String::new();
+    let mut refusal = None;
+    let mut finished = false;
     request_until(
         net,
         port,
@@ -182,13 +188,24 @@ pub fn generate_on(
                     answer.push_str(piece);
                     on_chunk(piece);
                 }
+                refusal = refusal_in(&parsed);
+                finished |= parsed["done"].as_bool() == Some(true);
             }
             // **受け取ったぶんは捨てない。** 途中まででも読める答えが
             // 出ていることがある（L-1「止める」）
-            !should_stop()
+            refusal.is_none() && !should_stop()
         },
     )?;
-    Ok(answer)
+    match refusal {
+        Some(message) => Err(LlmError::Failed(message)),
+        None if finished || should_stop() => Ok(answer),
+        None => Err(LlmError::Failed(CUT_OFF.into())),
+    }
+}
+
+/// 応答の 1 行にある Ollama の言い分（`{"error":"…"}`）
+fn refusal_in(line: &serde_json::Value) -> Option<String> {
+    line.get("error")?.as_str().map(str::to_string)
 }
 
 /// 画像に書かれた文字をそのまま書き起こす頼み方（ADR-0027 決定 3。
@@ -232,6 +249,9 @@ pub fn read_image_on(
     )?;
     let parsed = serde_json::from_str::<serde_json::Value>(collected.lines().next().unwrap_or(""))
         .map_err(|error| LlmError::Failed(format!("答えが読めない: {error}")))?;
+    if let Some(message) = refusal_in(&parsed) {
+        return Err(LlmError::Failed(message));
+    }
     Ok(parsed["response"].as_str().unwrap_or("").trim().to_string())
 }
 
@@ -374,11 +394,7 @@ fn http_failure(status: u16, reader: &mut BufReader<impl Read>) -> String {
         if !line.starts_with('{') {
             return None;
         }
-        serde_json::from_str::<serde_json::Value>(line)
-            .ok()?
-            .get("error")?
-            .as_str()
-            .map(str::to_string)
+        refusal_in(&serde_json::from_str(line).ok()?)
     });
     match detail {
         Some(message) => format!("HTTP {status}: {message}"),
@@ -807,6 +823,59 @@ mod tests {
 
         assert_eq!(answer, "これは");
         assert_eq!(pieces, vec!["これは"]);
+    }
+
+    /// Ollama は 200 で流し始めたあとで倒れると、`{"error":…}` の行を流して閉じる。
+    /// 見ないと、途中まで（や空）の答えが「できた」になる（34-2）
+    #[test]
+    fn test_generate_流している途中の断りは失敗にする() {
+        for (body, pieces) in [
+            (
+                "{\"error\":\"llama runner process has terminated\"}\n",
+                vec![],
+            ),
+            (
+                "{\"response\":\"途中\"}\n{\"error\":\"llama runner process has terminated\"}\n",
+                vec!["途中"],
+            ),
+        ] {
+            let net = FakeNet::replying(&format!("HTTP/1.1 200 OK\r\n\r\n{body}"));
+            let mut seen = Vec::new();
+            let error = generate_on(
+                &net,
+                order("gemma3:4b", "p", Duration::from_secs(5)),
+                |piece| seen.push(piece.to_string()),
+                || false,
+            )
+            .unwrap_err();
+            assert_eq!(
+                error,
+                LlmError::Failed("llama runner process has terminated".into())
+            );
+            assert_eq!(seen, pieces);
+        }
+    }
+
+    #[test]
+    fn test_generate_終わりの印が無いまま切れたら失敗にする() {
+        let net = FakeNet::replying("HTTP/1.1 200 OK\r\n\r\n{\"response\":\"途中\"}\n");
+        let error = generate_on(
+            &net,
+            order("gemma3:4b", "p", Duration::from_secs(5)),
+            |_| {},
+            || false,
+        )
+        .unwrap_err();
+        assert_eq!(error, LlmError::Failed(CUT_OFF.into()));
+    }
+
+    #[test]
+    fn test_read_image_断りが返ったら空ではなく失敗にする() {
+        // 空の答え（字が無い絵）と区別できないと「文字を取り出せませんでした」になる
+        let net = FakeNet::replying("HTTP/1.1 200 OK\r\n\r\n{\"error\":\"unexpected EOF\"}\n");
+        let error =
+            read_image_on(&net, order("m", OCR_PROMPT, Duration::from_secs(5)), b"hi").unwrap_err();
+        assert_eq!(error, LlmError::Failed("unexpected EOF".into()));
     }
 
     #[test]

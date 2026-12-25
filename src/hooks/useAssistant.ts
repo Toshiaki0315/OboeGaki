@@ -7,6 +7,7 @@ import { useLatest } from "./useLatest";
 import { useEffect, useRef, useState } from "react";
 import {
   appendChunk,
+  failedAnswer,
   llmErrorText,
   loadingNotice,
 } from "../lib/assistant-text";
@@ -152,14 +153,13 @@ export function useAssistant({
         onDone: () => setThinking(false),
         onFailed: (reason) => {
           setThinking(false);
-          setAnswer(
-            llmErrorText(
-              reason,
-              settingsRef.current.llmTimeoutMinutes,
-              settingsRef.current.llmModel,
-              settingsRef.current.llmEngine,
-            ),
+          const text = llmErrorText(
+            reason,
+            settingsRef.current.llmTimeoutMinutes,
+            settingsRef.current.llmModel,
+            settingsRef.current.llmEngine,
           );
+          setAnswer((current) => failedAnswer(current, text));
         },
       }),
     [],

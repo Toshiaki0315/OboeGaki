@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   LOADING_NOTICE,
   appendChunk,
+  failedAnswer,
   llmErrorText,
   loadingNotice,
 } from "./assistant-text";
@@ -50,6 +51,21 @@ describe("loadingNotice", () => {
     // 404 の断りは生成の起動確認より速く返ることがある（実機で発生）
     expect(loadingNotice("モデルが入っていません")).toBe(
       "モデルが入っていません",
+    );
+  });
+});
+
+describe("failedAnswer（34-2）", () => {
+  it("まだ何も届いていなければ、断りだけを出す", () => {
+    expect(failedAnswer("", "受け取れません")).toBe("受け取れません");
+    expect(failedAnswer(LOADING_NOTICE, "受け取れません")).toBe(
+      "受け取れません",
+    );
+  });
+
+  it("途中まで届いた答えは消さずに、断りを後ろに添える", () => {
+    expect(failedAnswer("要点は", "受け取れません")).toBe(
+      "要点は\n\n— 途中で切れました。受け取れません",
     );
   });
 });

@@ -63,3 +63,10 @@ export function loadingNotice(current: string): string {
 export function appendChunk(current: string, piece: string): string {
   return (current === LOADING_NOTICE ? "" : current) + piece;
 }
+
+/// 失敗したときに答えの場所へ出す字。**途中まで届いた答えは消さない** — 読める
+/// ところまでは読めるが、できあがった答えに見えないよう断りを添える（34-2）
+export function failedAnswer(current: string, reason: string): string {
+  if (current === "" || current === LOADING_NOTICE) return reason;
+  return `${current}\n\n— 途中で切れました。${reason}`;
+}

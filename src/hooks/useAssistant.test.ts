@@ -158,6 +158,15 @@ describe("useAssistant", () => {
     expect(result.current.answer).not.toBe("timeout");
   });
 
+  test("test_途中で切れても_届いた答えは残す（34-2）", async () => {
+    const given = input();
+    const { result } = renderHook(() => useAssistant(given));
+    act(() => handlers!.onChunk("要点は"));
+    act(() => handlers!.onFailed("failed: unexpected EOF"));
+    expect(result.current.answer).toMatch(/^要点は\n/);
+    expect(result.current.answer).toContain("unexpected EOF");
+  });
+
   test("test_要約は打ちかけを書き切ってから本文を渡す", async () => {
     const given = input();
     const { result } = renderHook(() => useAssistant(given));
