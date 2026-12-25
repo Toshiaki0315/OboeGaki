@@ -918,6 +918,24 @@ describe("表のすぐ下の行（33-6）", () => {
   });
 });
 
+describe("表紙の無いノートの話すこと（33-6）", () => {
+  test("test_最初の見出しより前の引用は_最初の枚のノートの頭に付ける", () => {
+    const deck = splitDeck("> 先に話す\n\n## A\n\n> 次に話す\n");
+    expect(deck.notes).toBe("");
+    expect(deck.slides[0].notes).toBe("先に話す\n次に話す");
+  });
+
+  test("test_表紙があれば_表紙のノートのまま", () => {
+    const deck = splitDeck("# 題\n\n> 先に話す\n\n## A\n");
+    expect(deck.notes).toBe("先に話す");
+    expect(deck.slides[0].notes).toBe("");
+  });
+
+  test("test_引用だけのノートも_消えない", () => {
+    expect(splitDeck("> 話す\n").notes).toBe("話す");
+  });
+});
+
 describe("脚注（33-6）", () => {
   test("test_脚注は_指した枚の終わりに置く", () => {
     const source =

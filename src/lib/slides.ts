@@ -363,6 +363,12 @@ export function splitDeck(
         .map((label) => plainText(runs(label))),
     );
   }
+  // 表紙を作らない（題も副題も無い）ときは、最初の枚で話す（33-6。以前は消えた）
+  const first = deck.slides[0];
+  if (first && deck.notes && !deck.title && !deck.subtitle) {
+    first.notes = [deck.notes, first.notes].filter(Boolean).join("\n");
+    deck.notes = "";
+  }
   return deck;
 }
 
