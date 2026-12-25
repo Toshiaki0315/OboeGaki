@@ -11,6 +11,7 @@
 // | スライドのタイトル枠 | `##` |
 // | タイトル枠が無ければ、いちばん大きい字の短い枠 | `##`（要望 2026-10-01） |
 // | 太字の数字だけの小さな枠（カードの番号） | いちばん近い枠の頭に付ける（同上） |
+// | 番号の行頭記号（`buAutoNum`） | 番号付きリスト（33-11） |
 // | 中央に揃えた短い行だけの枠（カードのラベル） | 枠ごとに 1 項目（同上） |
 // | 題以上に大きな字の番号だけの枠（章の扉） | 題の頭に付ける（18-8） |
 // | 本文の枠で `buNone`（行頭記号を外した）の短い段落 | `###`（ただの文字の枠では見ない。18-8） |
@@ -30,6 +31,8 @@ export type ImportedParagraph = {
   level: number;
   /// 行頭記号を消してある段落（`buNone`）。
   bulletNone: boolean;
+  /// 番号付き（`buAutoNum`）なら始まりの番号
+  numbered?: number;
   /// 中央に揃えた段落（`algn="ctr"`）。カードのラベルの手掛かり
   centered?: boolean;
 };
@@ -61,6 +64,8 @@ import {
   isPageNumber,
   looksLikeHeading,
   normalizeText,
+  pageNumberIn,
+  runningNumbers,
   SENTENCE_END,
 } from "./imported";
 
@@ -113,11 +118,12 @@ function shapeBlocks(shape: ImportedShape): string[] {
 
   const blocks: string[] = [];
   let bullets: string[] = [];
+  // いま開いている項目（浅い順）。番号付きなら最後に振った番号
+  let open: { level: number; number: number | null }[] = [];
   const flush = () => {
-    if (bullets.length > 0) {
-      blocks.push(bullets.join("\n"));
-      bullets = [];
-    }
+    if (bullets.length > 0) blocks.push(bullets.join("\n"));
+    bullets = [];
+    open = [];
   };
   shape.paragraphs.forEach((paragraph, index) => {
     const line = lines[index];
@@ -130,14 +136,37 @@ function shapeBlocks(shape: ImportedShape): string[] {
     }
     // **文の終わりの記号で終わるものを本文とする**（字下げされていれば
     // 書いた人が階層を意識しているので箇条書き）
-    if (paragraph.level === 0 && SENTENCE_END.includes(line[line.length - 1])) {
+    if (
+      paragraph.level === 0 &&
+      paragraph.numbered === undefined &&
+      SENTENCE_END.includes(line[line.length - 1])
+    ) {
       flush();
       blocks.push(line);
       return;
     }
+    // 深さは**前の項目から数える**。資料の階層をそのまま字下げにすると、本文の
+    // 下に第 2 階層から始まる枠がコードブロックになった（33-11）
+    while (open.length > 0 && open[open.length - 1].level > paragraph.level) {
+      open.pop();
+    }
+    const first = open[open.length - 1]?.level !== paragraph.level;
+    if (first) open.push({ level: paragraph.level, number: null });
+    const here = open[open.length - 1];
+    here.number =
+      paragraph.numbered === undefined
+        ? null
+        : here.number === null
+          ? paragraph.numbered
+          : here.number + 1;
+    const indent = INDENT.repeat(open.length - 1);
+    const mark = here.number === null ? "- " : `${here.number}. `;
+    // 1 以外で始まる番号は、親の項目の字のすぐ下には書けない（CommonMark）
+    const gap =
+      first && open.length > 1 && (here.number ?? 1) !== 1 ? "\n" : "";
     // 段落の中の改行は、項目の続きの行にする（字下げを揃えないと項目から外れる）
-    const indent = INDENT.repeat(paragraph.level);
-    bullets.push(`${indent}- ${line.replace(/\n/g, `\n${indent}  `)}`);
+    const next = `\n${indent}${" ".repeat(mark.length)}`;
+    bullets.push(`${gap}${indent}${mark}${line.replace(/\n/g, next)}`);
   });
   flush();
   return blocks;
@@ -193,6 +222,7 @@ function labelLine(
     ({ paragraph, line }) =>
       paragraph.centered === true &&
       paragraph.level === 0 &&
+      paragraph.numbered === undefined &&
       plainLength(line) <= MAX_LABEL_LENGTH &&
       !SENTENCE_END.includes(line[line.length - 1]),
   );
@@ -280,13 +310,34 @@ export async function readPptx(bytes: Uint8Array): Promise<ImportedSlide[]> {
   const read = async (name: string) =>
     zip.files[name] ? await zip.files[name].async("string") : null;
 
-  const slides: ImportedSlide[] = [];
+  const pages: { doc: Document; notes: string }[] = [];
   for (const name of await slideOrder(Object.keys(zip.files), read)) {
     const xml = await read(name);
     if (xml === null) continue;
-    slides.push(parseSlide(xml, (await notesOf(name, read)) ?? ""));
+    pages.push({
+      doc: new DOMParser().parseFromString(xml, "application/xml"),
+      notes: (await notesOf(name, read)) ?? "",
+    });
   }
-  return slides;
+  const numbers = pageNumberShapes(pages.map(({ doc }) => doc));
+  return pages.map(({ doc, notes }) => parseSlide(doc, notes, numbers));
+}
+
+/// ただの文字の枠で置いたページ番号（生成した資料に多い）。**どの枚でも同じ場所に
+/// あり、枚と一緒に進む**小さな数字だけを選ぶ（33-10）。大きい字は章の番号、太字は
+/// カードや手順の番号なので触らない
+function pageNumberShapes(docs: readonly Document[]): Set<Element> {
+  const candidates = docs.flatMap((doc, page) =>
+    Array.from(doc.getElementsByTagName("p:sp")).flatMap((shape) => {
+      const value = pageNumberIn(normalizeText(shapeText(shape)));
+      const rect = rectOf(shape);
+      const bold = shape.querySelector('[b="1"]') !== null;
+      if (value === null || !rect || bold) return [];
+      if (largestSize(shape) >= MIN_CHAPTER_SIZE) return [];
+      return [{ page, value, place: `${rect.left},${rect.top}`, shape }];
+    }),
+  );
+  return new Set(Array.from(runningNumbers(candidates), ({ shape }) => shape));
 }
 
 type ReadPart = (name: string) => Promise<string | null>;
@@ -372,6 +423,8 @@ function plainLines(paragraphs: readonly ImportedParagraph[]): string[] {
     linesIn(paragraph.runs.map((run) => run.text).join("")),
   );
 }
+
+const shapeText = (shape: Element) => titleText(readParagraphs(shape));
 
 /// 段落を 1 行の題にする
 function titleText(paragraphs: readonly ImportedParagraph[]): string {
@@ -562,8 +615,11 @@ function attachLanguages(
   return attached;
 }
 
-function parseSlide(xml: string, notesXml: string): ImportedSlide {
-  const doc = new DOMParser().parseFromString(xml, "application/xml");
+function parseSlide(
+  doc: Document,
+  notesXml: string,
+  pageNumbers: ReadonlySet<Element>,
+): ImportedSlide {
   const slide: ImportedSlide = { title: "", shapes: [], notes: "" };
   const candidates: TitleCandidate[] = [];
   const entries: {
@@ -576,7 +632,7 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
   let titleSize = 0;
 
   for (const shape of Array.from(doc.getElementsByTagName("p:sp"))) {
-    if (isMargin(shape)) continue;
+    if (isMargin(shape) || pageNumbers.has(shape)) continue;
     const all = readParagraphs(shape);
     const paragraphs = all.filter((paragraph) => paragraph.runs.length > 0);
     if (paragraphs.length === 0) continue;
@@ -597,7 +653,7 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
       lines <= 2 &&
       text.length <= MAX_TITLE_LENGTH &&
       !/^\d+$/.test(text) &&
-      !isPageNumber(text)
+      pageNumberIn(text) === null
     ) {
       candidates.push({
         index: entries.length,
@@ -660,7 +716,6 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
     slide.notes = Array.from(notes.getElementsByTagName("p:sp"))
       .filter((shape) => !isMargin(shape))
       .flatMap((shape) => plainLines(readParagraphs(shape)))
-      .filter((line) => !isPageNumber(line))
       .join("\n");
   }
   return slide;
@@ -710,8 +765,17 @@ function readParagraphs(shape: Element): ImportedParagraph[] {
       bulletNone:
         (properties?.getElementsByTagName("a:buNone").length ?? 0) > 0,
       centered: properties?.getAttribute("algn") === "ctr",
+      ...numberingOf(properties),
     };
   });
+}
+
+/// 番号の行頭記号（33-11）。始まりを書いていなければ 1。字の形（a. ⅰ. ①）は
+/// Markdown に無いので、どれも数字にする
+function numberingOf(properties: Element | undefined): { numbered?: number } {
+  const mark = properties?.getElementsByTagName("a:buAutoNum")[0];
+  if (!mark) return {};
+  return { numbered: Number(mark.getAttribute("startAt")) || 1 };
 }
 
 function readRun(run: Element): ImportedRun {

@@ -67,11 +67,21 @@ function splitOne(
     bullets = 0;
   };
   for (const block of blocks) {
-    const next = [...page, block];
     const tooMany =
       block.kind === "bullet" && bullets + 1 > Math.max(1, maxBulletItems);
-    const tooTall = page.length > 0 && !fits(next);
-    if (tooMany || tooTall) flush();
+    const tooTall = page.length > 0 && !fits([...page, block]);
+    if (tooMany || tooTall) {
+      // 枚の終わりの小見出しは、中身と一緒に次の枚へ送る（33-9）
+      let end = page.length;
+      while (end > 0 && page[end - 1].kind === "heading") end -= 1;
+      const headings = page.splice(end);
+      flush();
+      // 小見出しを足すと入らないだけなら分ける。1 つで溢れる塊なら、分けても
+      // 溢れは消えないので小見出しと並べる
+      if (headings.length > 0 && !fits([...headings, block]) && fits([block])) {
+        pages.push(headings);
+      } else page = headings;
+    }
     page.push(block);
     if (block.kind === "bullet") bullets += 1;
   }

@@ -92,6 +92,44 @@ describe("CFG-46 溢れは許さない（詳しくでも割る）", () => {
   });
 });
 
+describe("小見出しは中身と同じ枚に置く（33-9）", () => {
+  const items = (count: number) =>
+    Array.from({ length: count }, (_, i) => `- 項目${i + 1}\n`).join("");
+  const kinds = (markdown: string, config = settings()) =>
+    run(markdown, config).slides.map((slide) =>
+      slide.blocks.map((block) => block.kind).join(" "),
+    );
+  const three = settings({ maxBulletItems: 3 });
+
+  it("test_枚が替わるところの小見出しは_次の枚へ送る", () => {
+    expect(kinds(`## A\n\n${items(3)}\n### 小\n\n${items(2)}`, three)).toEqual([
+      "bullet bullet bullet",
+      "heading bullet bullet",
+    ]);
+  });
+
+  it("test_続いた小見出しは_まとめて送る", () => {
+    expect(
+      kinds(`## A\n\n${items(3)}\n### 小\n\n#### 孫\n\n${items(1)}`, three),
+    ).toEqual(["bullet bullet bullet", "heading heading bullet"]);
+  });
+
+  it("test_中身の無い最後の小見出しは_動かさない", () => {
+    expect(kinds(`## A\n\n${items(3)}\n### 小\n`, three)).toEqual([
+      "bullet bullet bullet heading",
+    ]);
+  });
+
+  it("test_1_枚に収まらない塊でも_小見出しだけの枚を作らない", () => {
+    const huge = "あ".repeat(6000);
+    expect(kinds(`## A\n\n前の段落\n\n### 小\n\n${huge}\n`)).toEqual([
+      "paragraph",
+      "heading paragraph",
+    ]);
+    expect(kinds(`## A\n\n### 小\n\n${huge}\n`)).toEqual(["heading paragraph"]);
+  });
+});
+
 describe("CFG-41 要点のみ", () => {
   const doc = "## A\n\n本文の段落。\n\n- 箇条書き\n";
 

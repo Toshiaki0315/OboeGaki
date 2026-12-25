@@ -42,9 +42,15 @@ describe("normalizeText", () => {
 });
 
 describe("isPageNumber", () => {
-  test("番号だけの行", () => {
-    expect(isPageNumber("12")).toBe(true);
+  test("両側に線を添えた番号", () => {
     expect(isPageNumber("- 12 -")).toBe(true);
+    expect(isPageNumber("— 3 —")).toBe(true);
+  });
+
+  test("test_数字だけの行は_1_行では決められない（33-10）", () => {
+    for (const line of ["12", "1/3", "P5", "12ページ"]) {
+      expect(isPageNumber(line)).toBe(false);
+    }
   });
 
   test("**迷ったら残す**（年や見出し番号は消さない）", () => {
@@ -104,7 +110,7 @@ describe("slidesToMarkdown", () => {
         notes: "",
       },
     ]);
-    expect(md).toContain("    - 下の段です。");
+    expect(md).toContain("\n- 下の段です。");
   });
 
   test("行頭記号なしの短い段落は `###`", () => {
@@ -193,11 +199,77 @@ describe("slidesToMarkdown", () => {
     const md = slidesToMarkdown("資料", [
       {
         title: "A",
-        shapes: [{ kind: "text", paragraphs: [para("12")] }],
+        shapes: [{ kind: "text", paragraphs: [para("- 12 -")] }],
         notes: "",
       },
     ]);
     expect(md).not.toContain("12");
+  });
+
+  test("test_得点や割合の数字は残す（33-10）", () => {
+    const md = slidesToMarkdown("資料", [
+      {
+        title: "結果",
+        shapes: [
+          { kind: "text", paragraphs: [para("85"), para("1/3"), para("P5")] },
+          {
+            kind: "text",
+            paragraphs: [
+              para("85", { centered: true }),
+              para("満足度", { centered: true }),
+            ],
+          },
+        ],
+        notes: "85\n話すこと",
+      },
+    ]);
+    expect(md).toContain("- 85\n- 1/3\n- P5");
+    expect(md).toContain("- 85 満足度");
+    expect(md).toContain("> 85\n> 話すこと");
+  });
+
+  describe("番号付きリスト（33-11）", () => {
+    const md = (...paragraphs: ReturnType<typeof para>[]) =>
+      slidesToMarkdown("資料", [
+        { title: "A", shapes: [{ kind: "text", paragraphs }], notes: "" },
+      ]).replace("# 資料\n\n## A\n\n", "");
+    const item = (text: string, level = 0, numbered = 1) => ({
+      ...para(text, { level }),
+      numbered,
+    });
+
+    test("test_番号は順に振り_深い項目を挟んでも続ける", () => {
+      expect(
+        md(
+          item("一"),
+          para("内訳", { level: 1 }),
+          item("二です。"),
+          para("点"),
+        ),
+      ).toBe("1. 一\n    - 内訳\n2. 二です。\n- 点\n");
+    });
+
+    test("test_始まりの番号と_項目の中の改行を保つ", () => {
+      expect(md(item("三\n続き", 0, 3), item("四", 0, 3))).toBe(
+        "3. 三\n   続き\n4. 四\n",
+      );
+    });
+
+    test("test_入れ子が_1_以外で始まるときは_空行で項目を分ける", () => {
+      const text = md(para("親"), item("三", 1, 3));
+      expect(text).toBe("- 親\n\n    3. 三\n");
+      expect(splitDeck(`## A\n\n${text}`).slides[0].blocks).toHaveLength(2);
+    });
+
+    test("test_字下げから始まる項目は_コードブロックにならない深さで置く", () => {
+      const text = md(
+        para("説明です。"),
+        para("甲", { level: 1 }),
+        para("乙", { level: 2 }),
+        para("丙", { level: 1 }),
+      );
+      expect(text).toBe("説明です。\n\n- 甲\n    - 乙\n- 丙\n");
+    });
   });
 
   test("中身が無ければ空（題名だけのノートを作らせない）", () => {
@@ -367,7 +439,32 @@ describe("タイトル枠の無いスライド（要望 2026-10-01）", () => {
     expect(slide.title).toBe("1 はじめに");
   });
 
-  test("test_題より小さい番号は_題に付けない（ページ番号のまま落とす。18-8）", async () => {
+  test("test_同じ場所で枚と一緒に進む番号は_ページ番号として落とす（33-10）", async () => {
+    const deck = await deckOf(
+      [3, 4, 5].map((n) => [
+        { text: [`題${"甲乙丙"[n - 3]}`], size: 3200, y: 300000 },
+        { text: ["85"], size: 1800, y: 2000000 }, // 進まない数字は中身
+        { text: [`${n} / 12`], size: 1200, y: 6000000 },
+      ]),
+    );
+    const md = slidesToMarkdown("資料", deck);
+    expect(md).not.toContain("12");
+    expect(md.match(/- 85/g)).toHaveLength(3);
+  });
+
+  test("test_大きい番号や太字の番号は_枚と一緒に進んでも落とさない（33-10）", async () => {
+    const deck = await deckOf(
+      [1, 2].map((n) => [
+        { text: ["手順"], size: 1800, y: 300000 },
+        { text: [`${n}`], size: 1400, bold: true, y: 6000000 },
+      ]),
+    );
+    const md = slidesToMarkdown("資料", deck);
+    expect(md).toContain("**1**");
+    expect(md).toContain("**2**");
+  });
+
+  test("test_題より小さい番号は_題に付けない（18-8。1_枚だけなら残す = 33-10）", async () => {
     const [slide] = await deckOf([
       [
         { text: ["章の扉"], size: 3200, y: 300000 },
@@ -375,7 +472,7 @@ describe("タイトル枠の無いスライド（要望 2026-10-01）", () => {
       ],
     ]);
     expect(slide.title).toBe("章の扉");
-    expect(slidesToMarkdown("資料", [slide])).not.toMatch(/7/);
+    expect(slidesToMarkdown("資料", [slide])).toContain("- 7");
   });
 
   test("test_大きな太字の番号も章の番号（カードの番号と取り違えない。18-8）", async () => {
@@ -736,6 +833,18 @@ describe("readPptx: 順序と発表者ノートは資料の中の指し先で読
       ["A", ""],
       ["B", ""],
     ]);
+  });
+});
+
+describe("書き出した番号付きリストを読み戻す（33-11）", () => {
+  test("test_番号も入れ子もそのまま戻る", async () => {
+    const list = "3. 三\n4. 四\n    - 内訳\n5. 五";
+    const data = await buildPptx(
+      splitDeck(`## A\n\n${list}\n`),
+      async () => null,
+    );
+    const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+    expect(slidesToMarkdown("資料", await readPptx(bytes))).toContain(list);
   });
 });
 

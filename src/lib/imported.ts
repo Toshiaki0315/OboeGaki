@@ -17,15 +17,20 @@ const MAX_HEADING_LENGTH = 30;
 const CONTINUATION_RATIO = 0.6;
 
 /// 箇条書きに見える行頭記号。PDF も PowerPoint もこの手の記号で出てくる。
-const BULLET_RE = /^\s*[・•‣▪▫◦·※●○◆◇■□▶▸\-–—*]\s*(?<body>.*)$/;
+/// 数字がすぐ続く線はマイナス（`-5℃`。33-11）
+const BULLET_RE = /^\s*(?:[・•‣▪▫◦·※●○◆◇■□▶▸*]|[-–—](?!\.?\d))\s*(?<body>.*)$/;
 
 /// 文の終わりに見える記号。
 export const SENTENCE_END = "。．.！？!?";
 
-/// ページ番号らしい行。**行まるごとが番号のときだけ**落とす。
-/// `2026`（年）や `12345` を消さないよう 3 桁までに絞る。
-const PAGE_NUMBER_RE =
-  /^\s*(?:[-–—]\s*\d{1,3}\s*[-–—]|\d{1,3}\s*\/\s*\d{1,3}|[Pp]\.?\s*\d{1,3}|\d{1,3}\s*(?:ページ|頁)|\d{1,3})\s*$/;
+/// ページ番号の形をした行（`12` `3 / 12` `P.5` `12ページ`）。`2026`（年）や `12345` を
+/// 入れないよう 3 桁までに絞る。**形だけでは決められない** — 得点の「85」や割合の
+/// 「1/3」も同じ形なので、落とすのは並びを見てから（runningNumbers）
+const NUMBER_RE =
+  /^\s*(?:(\d{1,3})\s*\/\s*\d{1,3}|[Pp]\.?\s*(\d{1,3})|(\d{1,3})\s*(?:ページ|頁)|(\d{1,3}))\s*$/;
+
+/// 両側に線を添えた番号（`- 12 -`）。本文には出てこない形なので、1 行でも決められる
+const DASHED_NUMBER_RE = /^\s*[-–—]\s*\d{1,3}\s*[-–—]\s*$/;
 
 /// 落とす制御文字。PDF には改ページ（\f）や NUL が混ざる。
 // eslint-disable-next-line no-control-regex -- 制御文字そのものを狙う正規表現
@@ -58,15 +63,45 @@ export function normalizeText(text: string): string {
   );
 }
 
-/// その行がページ番号だけか。
+/// その行がページ番号だけか（`- 12 -`）。
 ///
 /// **迷ったら残す。** 消しすぎると本文が減り、読み手は減ったことに
-/// 気づけない（`2026` や `1. はじめに` は残す）。
+/// 気づけない（`2026` や `1. はじめに` のほか、ただの `85` も残す。33-10）。
 export function isPageNumber(line: string): boolean {
-  const trimmed = line.trim();
-  if (!trimmed) return false;
-  if (/^\d{4}$/.test(trimmed)) return false; // 年
-  return PAGE_NUMBER_RE.test(trimmed);
+  return DASHED_NUMBER_RE.test(line);
+}
+
+/// ページ番号の形をした行なら、その番号
+export function pageNumberIn(line: string): number | null {
+  const found = NUMBER_RE.exec(line);
+  return found ? Number(found.slice(1).find(Boolean)) : null;
+}
+
+/// ページ番号かもしれない行や枠。`page` は何ページ目か、`place` は置き場所
+export type NumberCandidate = { page: number; value: number; place: string };
+
+/// これだけ離れたページまでを「となり」とみなす（番号の無い図のページを挟める）
+const NEAR_PAGES = 2;
+
+/// ページ番号を選ぶ: **同じ場所で、近くのページと一緒に進む数字**だけ（33-10）。
+/// 得点の「85」のような数字は、となりのページで 86 になっていないので残る
+export function runningNumbers<T extends NumberCandidate>(
+  candidates: readonly T[],
+): Set<T> {
+  const key = ({ place, value, page }: NumberCandidate) =>
+    `${place}/${value - page}`;
+  const pages = new Map<string, Set<number>>();
+  for (const one of candidates) {
+    const seen = pages.get(key(one)) ?? new Set();
+    pages.set(key(one), seen.add(one.page));
+  }
+  return new Set(
+    candidates.filter((one) =>
+      [...(pages.get(key(one)) ?? [])].some(
+        (page) => page !== one.page && Math.abs(page - one.page) <= NEAR_PAGES,
+      ),
+    ),
+  );
 }
 
 /// その行が見出しらしいか。短くて、文の終わりの記号が無く、箇条書きでもない。
@@ -74,7 +109,7 @@ export function isPageNumber(line: string): boolean {
 export function looksLikeHeading(line: string): boolean {
   const trimmed = line.trim();
   if (!trimmed || trimmed.length > MAX_HEADING_LENGTH) return false;
-  if (BULLET_RE.test(trimmed) || isPageNumber(trimmed)) return false;
+  if (BULLET_RE.test(trimmed) || pageNumberIn(trimmed) !== null) return false;
   return !SENTENCE_END.includes(trimmed[trimmed.length - 1]);
 }
 
@@ -86,21 +121,44 @@ export function looksLikeHeading(line: string): boolean {
 ///
 /// **中身が無ければ空**（題名だけのノートを作らせない）。
 export function toMarkdown(pages: string[], title = ""): string {
-  const parts: string[] = [];
-  for (const page of pages) {
-    parts.push(...pageBlocks(normalizeText(page)));
-  }
+  const read = pages.map((page) =>
+    normalizeText(page)
+      .split("\n")
+      .map((line) => line.trim()),
+  );
+  const parts = withoutPageNumbers(read).flatMap(pageBlocks);
   if (parts.length === 0) return "";
   const head = title.trim() ? [`# ${title.trim()}`] : [];
   return `${[...head, ...parts].join("\n\n")}\n`;
+}
+
+/// ページの端から何行目までを、番号の置き場所とみなすか
+const EDGE_LINES = 2;
+
+/// ページ番号の行を空行にする。番号はページの上か下の端にあるものだけを見る
+function withoutPageNumbers(pages: readonly string[][]): string[][] {
+  const candidates = pages.flatMap((lines, page) => {
+    const filled = lines.flatMap((line, at) => (line ? [at] : []));
+    return [
+      { place: "上", edge: filled.slice(0, EDGE_LINES) },
+      { place: "下", edge: filled.slice(-EDGE_LINES) },
+    ].flatMap(({ place, edge }) =>
+      edge.flatMap((at) => {
+        const value = pageNumberIn(lines[at]);
+        return value === null ? [] : [{ page, value, place, at }];
+      }),
+    );
+  });
+  const result = pages.map((lines) => [...lines]);
+  for (const { page, at } of runningNumbers(candidates)) result[page][at] = "";
+  return result;
 }
 
 /// 1 ページぶんを、段落・箇条書き・見出しの並びにする。
 ///
 /// **行が続いているかは「長さ」で見る。** PDF は幅で折り返すので、途中の
 /// 行はページの端まで伸び、段落の最後の行だけが短くなる。
-function pageBlocks(page: string): string[] {
-  const lines = page.split("\n").map((line) => line.trim());
+function pageBlocks(lines: string[]): string[] {
   const limit =
     Math.max(0, ...lines.map((line) => line.length)) * CONTINUATION_RATIO;
   const blocks: string[] = [];
