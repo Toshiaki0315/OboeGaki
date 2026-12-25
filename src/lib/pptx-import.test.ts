@@ -11,6 +11,7 @@ import {
   readPptx,
   slidesToMarkdown,
 } from "./pptx-import";
+import { buildPptx } from "./pptx";
 import { splitDeck } from "./slides";
 
 const run = (text: string, extra: { bold?: boolean; mono?: boolean } = {}) => ({
@@ -735,5 +736,105 @@ describe("readPptx: 順序と発表者ノートは資料の中の指し先で読
       ["A", ""],
       ["B", ""],
     ]);
+  });
+});
+
+describe("コード・段落の中の改行・フッタ（32-5）", () => {
+  const NS =
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+  const r = (text: string, style = "") =>
+    `<a:r><a:rPr lang="en-US">${style}</a:rPr><a:t>${text}</a:t></a:r>`;
+  const p = (...parts: string[]) => `<a:p>${parts.join("")}</a:p>`;
+  const MENLO = '<a:latin typeface="Menlo"/>';
+  const BR = "<a:br/>";
+  const sp = (holder: string, body: string) =>
+    `<p:sp><p:nvSpPr><p:nvPr>${holder && `<p:ph type="${holder}"/>`}</p:nvPr></p:nvSpPr><p:txBody>${body}</p:txBody></p:sp>`;
+  const sheetOf = (body: string) =>
+    `<p:sld ${NS}><p:cSld><p:spTree>${body}</p:spTree></p:cSld></p:sld>`;
+  async function markdownOf(body: string, notes?: string) {
+    const zip = new JSZip();
+    zip.file("ppt/slides/slide1.xml", sheetOf(body));
+    if (notes) zip.file("ppt/notesSlides/notesSlide1.xml", sheetOf(notes));
+    return slidesToMarkdown(
+      "資料",
+      await readPptx(await zip.generateAsync({ type: "uint8array" })),
+    );
+  }
+
+  test("test_コードの枠の行に_記号を付けない_空行も残す", async () => {
+    const md = await markdownOf(
+      sp(
+        "",
+        p(r("def f():", MENLO)) +
+          p() +
+          p(r("    return ", MENLO), r("1", `<a:solidFill/>${MENLO}`)) +
+          p(r("x = 1", MENLO), BR, r("y = 2", MENLO)),
+      ),
+    );
+    expect(md).toContain("```\ndef f():\n\n    return 1\nx = 1\ny = 2\n```");
+  });
+
+  test("test_コードに_3_つのバッククォートがあれば_長い囲みにする", async () => {
+    const md = await markdownOf(
+      sp("", p(r("```js", MENLO)) + p(r("x", MENLO)) + p(r("```", MENLO))),
+    );
+    expect(md).toContain("````\n```js\nx\n```\n````");
+  });
+
+  test("test_題の中の改行で_語をくっつけない", async () => {
+    const title = (first: string, second: string) =>
+      markdownOf(sp("title", p(r(first), BR, r(second))));
+    expect(await title("Quarterly", "Report")).toContain(
+      "## Quarterly Report\n",
+    );
+    expect(await title("課題への", "対応")).toContain("## 課題への対応\n");
+  });
+
+  test("test_本文の段落の中の改行は_同じ項目の続きの行にする", async () => {
+    const md = await markdownOf(
+      sp(
+        "body",
+        p(r("first line"), BR, r("second line")) +
+          p('<a:pPr lvl="1"/>', r("下の段"), BR, BR, r("続き")) +
+          p(r("文の途中"), BR, r("ここで終わる。")),
+      ),
+    );
+    expect(md).toContain(
+      "- first line\n  second line\n    - 下の段\n      続き\n\n文の途中\nここで終わる。\n",
+    );
+  });
+
+  test("test_表のセルと発表者ノートの改行でも_語をくっつけない", async () => {
+    const cell = (body: string) => `<a:tc><a:txBody>${body}</a:txBody></a:tc>`;
+    const row = `<a:tr>${cell(p(r("one"), BR, r("two")))}${cell(p(r("三")) + p(r("四")))}</a:tr>`;
+    const md = await markdownOf(
+      `<p:graphicFrame><a:tbl>${row}${row}</a:tbl></p:graphicFrame>`,
+      sp("body", p(r("話す"), BR, r("こと"))),
+    );
+    expect(md).toContain("| one two | 三 四 |");
+    expect(md).toContain("> 話す\n> こと");
+  });
+
+  test("test_フッタと日付とスライド番号の枠は読まない", async () => {
+    const md = await markdownOf(
+      sp("title", p(r("題"))) +
+        sp("body", p(r("項目"))) +
+        sp("ftr", p(r("Confidential ACME"))) +
+        sp("dt", p(r("2026/12/24"))) +
+        sp("sldNum", p(r("Page 1"))),
+      sp("body", p(r("話"))) + sp("hdr", p(r("社外秘"))),
+    );
+    expect(md).toBe("# 資料\n\n## 題\n\n- 項目\n\n> 話\n");
+  });
+
+  test("test_書き出したコードは_言語も行もそのまま戻る", async () => {
+    const source = "# 題\n\n## A\n\n```js\nlet a = 1;\n\nlet b = 2;\n```\n";
+    const bytes = await buildPptx(splitDeck(source), async () => null);
+    const read = await readPptx(
+      Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)),
+    );
+    expect(slidesToMarkdown("題", read)).toContain(
+      "## A\n\n```js\nlet a = 1;\n\nlet b = 2;\n```\n",
+    );
   });
 });

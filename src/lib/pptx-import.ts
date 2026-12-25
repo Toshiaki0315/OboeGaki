@@ -15,7 +15,7 @@
 // | 題以上に大きな字の番号だけの枠（章の扉） | 題の頭に付ける（18-8） |
 // | 本文の枠で `buNone`（行頭記号を外した）の短い段落 | `###`（ただの文字の枠では見ない。18-8） |
 // | 文の終わりの記号で終わる段落 | 本文。それ以外は `- ` |
-// | 等幅フォント | コードブロック |
+// | 等幅フォント | コードブロック。すぐ上の 1 語の札は囲みの言語（32-5） |
 // | 太字の run | `**強調**` |
 //
 // **平文と第 1 階層の箇条書きは、形式の上では見分けが付かない。**
@@ -40,6 +40,8 @@ export type ImportedShape =
       paragraphs: ImportedParagraph[];
       /// 枠まるごとが等幅（コードブロックとして扱う）。
       mono?: boolean;
+      /// コードの言語（枠のすぐ上に添えた札から。32-5）
+      language?: string;
       /// ただの文字の枠（placeholder でない）。行頭記号が元々付かないので、
       /// `buNone` を「記号を外した = 見出し」の印として読まない（18-8）
       freeText?: boolean;
@@ -100,15 +102,11 @@ export function slidesToMarkdown(
 
 function shapeBlocks(shape: ImportedShape): string[] {
   if (shape.kind === "table") return tableBlocks(shape.rows);
+  if (shape.mono) return codeBlocks(shape.paragraphs, shape.language ?? "");
   const lines = shape.paragraphs.map((paragraph) =>
-    normalizeText(paragraphText(paragraph)),
+    linesIn(normalizeText(paragraphText(paragraph))).join("\n"),
   );
-  if (lines.every((line) => !line.trim())) return [];
-  if (shape.mono) {
-    // **中は触らない。** 字下げも記号もコードの一部
-    const fence = "```";
-    return [`${fence}\n${lines.join("\n").replace(/\s+$/, "")}\n${fence}`];
-  }
+  if (lines.every((line) => !line)) return [];
 
   const label = labelLine(shape.paragraphs, lines);
   if (label !== null) return [`- ${label}`];
@@ -122,11 +120,12 @@ function shapeBlocks(shape: ImportedShape): string[] {
     }
   };
   shape.paragraphs.forEach((paragraph, index) => {
-    const line = lines[index].trim();
+    const line = lines[index];
     if (!line || isPageNumber(line)) return;
-    if (paragraph.bulletNone && !shape.freeText && looksLikeHeading(line)) {
+    const oneLine = joinWords(line.split("\n")); // 見出しは 1 行にしか書けない
+    if (paragraph.bulletNone && !shape.freeText && looksLikeHeading(oneLine)) {
       flush();
-      blocks.push(`### ${line}`);
+      blocks.push(`### ${oneLine}`);
       return;
     }
     // **文の終わりの記号で終わるものを本文とする**（字下げされていれば
@@ -136,10 +135,43 @@ function shapeBlocks(shape: ImportedShape): string[] {
       blocks.push(line);
       return;
     }
-    bullets.push(`${INDENT.repeat(paragraph.level)}- ${line}`);
+    // 段落の中の改行は、項目の続きの行にする（字下げを揃えないと項目から外れる）
+    const indent = INDENT.repeat(paragraph.level);
+    bullets.push(`${indent}- ${line.replace(/\n/g, `\n${indent}  `)}`);
   });
   flush();
   return blocks;
+}
+
+/// 等幅の枠をコードブロックにする。**中は触らない** — 字下げも記号もコードの一部で、
+/// 等幅の印（`` ` ``）も付けない（32-5。各行がインラインコードになっていた）
+function codeBlocks(
+  paragraphs: readonly ImportedParagraph[],
+  language: string,
+): string[] {
+  const code = normalizeText(
+    paragraphs
+      .map((paragraph) => paragraph.runs.map((run) => run.text).join(""))
+      .join("\n"),
+  )
+    .replace(/^(?:[^\S\n]*\n)+/, "")
+    .trimEnd();
+  if (!code) return [];
+  // 中にある `` ` `` の並びより長く囲む
+  const longest = Math.max(
+    2,
+    ...Array.from(code.matchAll(/`+/g), (match) => match[0].length),
+  );
+  const fence = "`".repeat(longest + 1);
+  return [`${fence}${language}\n${code}\n${fence}`];
+}
+
+/// 字を行に分ける。空の行は落とす（段落の中の改行 `a:br` は `\n` で持っている）
+function linesIn(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 /// カードのラベル（**中央に揃えた短い行だけ**の枠）なら、行を空白 1 つで繋いだ 1 行。
@@ -152,8 +184,10 @@ function labelLine(
   lines: readonly string[],
 ): string | null {
   const kept = paragraphs
-    .map((paragraph, index) => ({ paragraph, line: lines[index].trim() }))
-    .filter(({ line }) => line && !isPageNumber(line));
+    .flatMap((paragraph, index) =>
+      linesIn(lines[index]).map((line) => ({ paragraph, line })),
+    )
+    .filter(({ line }) => !isPageNumber(line));
   if (kept.length < 2) return null;
   const isLabel = kept.every(
     ({ paragraph, line }) =>
@@ -331,17 +365,22 @@ function slideNumber(name: string): number {
   return Number(/slide(\d+)\.xml$/.exec(name)?.[1] ?? 0);
 }
 
-/// 段落を 1 行の題にする。行の境目に空白を挟むのは**英数字どうしのときだけ**
-/// （「課題への個別対応は」+「「モグラ叩き」になる」に空白を入れない）
+/// 枠の字を行の並びで。段落の中の改行（`a:br`）でも分ける（32-5。以前は改行を
+/// 見ておらず、題が「QuarterlyReport」になった）
+function plainLines(paragraphs: readonly ImportedParagraph[]): string[] {
+  return paragraphs.flatMap((paragraph) =>
+    linesIn(paragraph.runs.map((run) => run.text).join("")),
+  );
+}
+
+/// 段落を 1 行の題にする
 function titleText(paragraphs: readonly ImportedParagraph[]): string {
-  const lines = paragraphs
-    .map((paragraph) =>
-      paragraph.runs
-        .map((run) => run.text)
-        .join("")
-        .trim(),
-    )
-    .filter(Boolean);
+  return joinWords(plainLines(paragraphs));
+}
+
+/// 行を 1 行に繋ぐ。境目に空白を挟むのは**英数字どうしのときだけ**
+/// （「課題への個別対応は」+「「モグラ叩き」になる」に空白を入れない）
+function joinWords(lines: readonly string[]): string {
   return lines.reduce(
     (joined, line) =>
       !joined
@@ -492,6 +531,37 @@ function attachBadges(
   return attached;
 }
 
+/// 言語の札とみなす、コードの枠との隙間の上限（EMU。0.1 インチ）
+const LABEL_REACH = 91440;
+
+/// コードの枠のすぐ上に添えた言語の札（書き出しの CFG-73）を、囲みの言語に戻す
+/// （32-5。以前は `- js` という箇条書きになった）。左端が揃っていて、すぐ上にある
+/// 1 語だけを札とみなす。札の枠の位置を返す（本文から外す）
+function attachLanguages(
+  entries: readonly { shape: ImportedShape; rect: Rect | null }[],
+): Set<number> {
+  const attached = new Set<number>();
+  for (const { shape: code, rect } of entries) {
+    if (code.kind !== "text" || !code.mono || !rect) continue;
+    const at = entries.findIndex(
+      ({ shape, rect: label }) =>
+        shape.kind === "text" &&
+        !shape.mono &&
+        shape.freeText === true &&
+        label !== null &&
+        Math.abs(label.left - rect.left) <= LABEL_REACH &&
+        rect.top >= label.bottom &&
+        rect.top - label.bottom <= LABEL_REACH &&
+        /^[A-Za-z][\w+#.-]{0,19}$/.test(titleText(shape.paragraphs)),
+    );
+    const label = entries[at]?.shape;
+    if (label?.kind !== "text") continue;
+    code.language = titleText(label.paragraphs);
+    attached.add(at);
+  }
+  return attached;
+}
+
 function parseSlide(xml: string, notesXml: string): ImportedSlide {
   const doc = new DOMParser().parseFromString(xml, "application/xml");
   const slide: ImportedSlide = { title: "", shapes: [], notes: "" };
@@ -506,7 +576,9 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
   let titleSize = 0;
 
   for (const shape of Array.from(doc.getElementsByTagName("p:sp"))) {
-    const paragraphs = readParagraphs(shape);
+    if (isMargin(shape)) continue;
+    const all = readParagraphs(shape);
+    const paragraphs = all.filter((paragraph) => paragraph.runs.length > 0);
     if (paragraphs.length === 0) continue;
     if (isTitle(shape)) {
       slide.title = titleText(paragraphs);
@@ -518,9 +590,7 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
       paragraph.runs.every((run) => run.mono || !run.text.trim()),
     );
     const text = titleText(paragraphs);
-    const lines = paragraphs.filter((paragraph) =>
-      paragraph.runs.some((run) => run.text.trim()),
-    ).length;
+    const lines = plainLines(paragraphs).length;
     if (
       !mono &&
       text &&
@@ -545,7 +615,7 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
     entries.push({
       shape: {
         kind: "text",
-        paragraphs,
+        paragraphs: mono ? all : paragraphs, // コードの空行は残す
         mono,
         freeText: shape.getElementsByTagName("p:ph").length === 0,
       },
@@ -553,9 +623,11 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
       badge: !mono && bold && /^\d{1,2}$/.test(text) ? text : null,
     });
   }
-  const removed = new Set<number>();
+  const removed = attachLanguages(entries);
   if (!slide.title) {
-    const guessed = guessTitle(candidates);
+    const guessed = guessTitle(
+      candidates.filter((candidate) => !removed.has(candidate.index)),
+    );
     if (guessed) {
       slide.title = guessed.text;
       titleSize = guessed.size;
@@ -576,9 +648,8 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
   for (const table of Array.from(doc.getElementsByTagName("a:tbl"))) {
     const rows = Array.from(table.getElementsByTagName("a:tr")).map((row) =>
       Array.from(row.getElementsByTagName("a:tc")).map((cell) =>
-        Array.from(cell.getElementsByTagName("a:t"))
-          .map((node) => node.textContent ?? "")
-          .join(""),
+        // セルに改行は置けない。CSV の取り込みと同じく空白で繋ぐ
+        plainLines(readParagraphs(cell)).join(" "),
       ),
     );
     if (rows.length > 0) slide.shapes.push({ kind: "table", rows });
@@ -586,13 +657,10 @@ function parseSlide(xml: string, notesXml: string): ImportedSlide {
 
   if (notesXml) {
     const notes = new DOMParser().parseFromString(notesXml, "application/xml");
-    slide.notes = Array.from(notes.getElementsByTagName("a:p"))
-      .map((paragraph) =>
-        Array.from(paragraph.getElementsByTagName("a:t"))
-          .map((node) => node.textContent ?? "")
-          .join(""),
-      )
-      .filter((line) => line.trim() && !isPageNumber(line))
+    slide.notes = Array.from(notes.getElementsByTagName("p:sp"))
+      .filter((shape) => !isMargin(shape))
+      .flatMap((shape) => plainLines(readParagraphs(shape)))
+      .filter((line) => !isPageNumber(line))
       .join("\n");
   }
   return slide;
@@ -615,32 +683,46 @@ function isTitle(shape: Element): boolean {
   });
 }
 
+/// 紙の余白に置く枠（フッタ・日付・スライド番号・ヘッダ）。どの枚にも同じ字が並ぶ
+/// だけで中身ではない（32-5。以前は枚ごとに箇条書きになった）
+const MARGIN_HOLDERS = new Set(["ftr", "dt", "sldNum", "hdr"]);
+
+function isMargin(shape: Element): boolean {
+  return Array.from(shape.getElementsByTagName("p:ph")).some((holder) =>
+    MARGIN_HOLDERS.has(holder.getAttribute("type") ?? ""),
+  );
+}
+
+/// 枠の中の段落。中身の無い段落（空行）も返す
 function readParagraphs(shape: Element): ImportedParagraph[] {
-  return Array.from(shape.getElementsByTagName("a:p"))
-    .map((paragraph) => {
-      const properties = paragraph.getElementsByTagName("a:pPr")[0];
-      return {
-        runs: Array.from(paragraph.getElementsByTagName("a:r")).map((run) => {
-          const style = run.getElementsByTagName("a:rPr")[0];
-          const typeface =
-            style
-              ?.getElementsByTagName("a:latin")[0]
-              ?.getAttribute("typeface") ?? "";
-          return {
-            text: run.getElementsByTagName("a:t")[0]?.textContent ?? "",
-            bold: style?.getAttribute("b") === "1",
-            mono: MONO_FONTS.some((name) =>
-              typeface.toLowerCase().includes(name),
-            ),
-          };
-        }),
-        level: Number(properties?.getAttribute("lvl") ?? 0),
-        bulletNone:
-          (properties?.getElementsByTagName("a:buNone").length ?? 0) > 0,
-        centered: properties?.getAttribute("algn") === "ctr",
-      };
-    })
-    .filter((paragraph) => paragraph.runs.length > 0);
+  return Array.from(shape.getElementsByTagName("a:p")).map((paragraph) => {
+    const properties = paragraph.getElementsByTagName("a:pPr")[0];
+    return {
+      runs: Array.from(paragraph.children).flatMap((child) => {
+        // 段落の中の改行。書式の無い `\n` の 1 字として持つ
+        if (child.tagName === "a:br")
+          return [{ text: "\n", bold: false, mono: false }];
+        if (child.tagName === "a:r") return [readRun(child)];
+        // 数式などの代わりの字（mc:Fallback の中の a:r）
+        return Array.from(child.getElementsByTagName("a:r"), readRun);
+      }),
+      level: Number(properties?.getAttribute("lvl") ?? 0),
+      bulletNone:
+        (properties?.getElementsByTagName("a:buNone").length ?? 0) > 0,
+      centered: properties?.getAttribute("algn") === "ctr",
+    };
+  });
+}
+
+function readRun(run: Element): ImportedRun {
+  const style = run.getElementsByTagName("a:rPr")[0];
+  const typeface =
+    style?.getElementsByTagName("a:latin")[0]?.getAttribute("typeface") ?? "";
+  return {
+    text: run.getElementsByTagName("a:t")[0]?.textContent ?? "",
+    bold: style?.getAttribute("b") === "1",
+    mono: MONO_FONTS.some((name) => typeface.toLowerCase().includes(name)),
+  };
 }
 
 // 取り込みの共通部を、この入口からも使えるようにしておく
