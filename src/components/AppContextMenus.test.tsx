@@ -154,6 +154,18 @@ describe("AppContextMenus", () => {
     expect(p.onClose).toHaveBeenCalledTimes(1);
   });
 
+  test("test_歯車も_Esc_で閉じる_変換中の_Esc_では閉じない（32-15）", () => {
+    const p = props({ kind: "gear", left: 4, top: 700 });
+    const { unmount } = render(<AppContextMenus {...p} />);
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+    expect(p.onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(p.onClose).toHaveBeenCalledTimes(1);
+    unmount();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(p.onClose).toHaveBeenCalledTimes(1);
+  });
+
   test("test_menuOpener_は種類を足して開く", () => {
     const set = vi.fn();
     menuOpener(set, "trash")({ path: "/v/.trash/a.md", x: 1, y: 2 });

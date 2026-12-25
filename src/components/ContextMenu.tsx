@@ -11,6 +11,40 @@ import {
 import { useLatest } from "../hooks/useLatest";
 import { menuPosition } from "../lib/context-menu";
 
+/// メニューの後ろに敷く幕。外を押すか Esc で閉じる（歯車のメニューと共有。32-15）
+export function MenuBackdrop({
+  onClose,
+  children,
+}: {
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  // Esc で閉じる（Dialog と同じ約束。以前はマウスで外を押すまで閉じなかった。21-4）。
+  // メニューは focus を持たないので window で拾う。変換中の Esc は IME の取り消し
+  const latestClose = useLatest(onClose);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      latestClose.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [latestClose]);
+  return (
+    <div
+      className="menu-backdrop"
+      onMouseDown={onClose}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 /// 右クリックのメニュー（枠と置き場所）。
 ///
 /// **高さを見積もらない。** 項目が増えるたびに見積もりを直すことになり、
@@ -30,19 +64,6 @@ export function ContextMenu({
   const [placed, setPlaced] = useState<{ left: number; top: number } | null>(
     null,
   );
-  // Esc で閉じる（Dialog と同じ約束。以前はマウスで外を押すまで閉じなかった。21-4）。
-  // メニューは focus を持たないので window で拾う。変換中の Esc は IME の取り消し
-  const latestClose = useLatest(onClose);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.preventDefault();
-      latestClose.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [latestClose]);
-
   useLayoutEffect(() => {
     const box = list.current?.getBoundingClientRect();
     if (!box) return;
@@ -54,14 +75,7 @@ export function ContextMenu({
     setPlaced({ left: spot.x, top: spot.y });
   }, [at]);
   return (
-    <div
-      className="menu-backdrop"
-      onMouseDown={onClose}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-    >
+    <MenuBackdrop onClose={onClose}>
       <ul
         ref={list}
         role="menu"
@@ -77,7 +91,7 @@ export function ContextMenu({
       >
         {children}
       </ul>
-    </div>
+    </MenuBackdrop>
   );
 }
 

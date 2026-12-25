@@ -5,7 +5,7 @@
 
 import type { Point } from "../lib/context-menu";
 import { anchorAbove } from "../lib/context-menu";
-import { ContextMenu } from "./ContextMenu";
+import { ContextMenu, MenuBackdrop } from "./ContextMenu";
 import {
   editorMenuItems,
   type EditorMenuActions,
@@ -140,14 +140,7 @@ export function AppContextMenus({
     // 動作を使い回し、よく使うものだけ**。歯車は下端にあるので、押した絵の
     // 真上に出して上へ伸ばす（lib/context-menu の anchorAbove）
     return (
-      <div
-        className="menu-backdrop"
-        onMouseDown={onClose}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          onClose();
-        }}
-      >
+      <MenuBackdrop onClose={onClose}>
         <ul
           role="menu"
           className="context-menu"
@@ -159,7 +152,7 @@ export function AppContextMenus({
         >
           {list}
         </ul>
-      </div>
+      </MenuBackdrop>
     );
   }
   return (
