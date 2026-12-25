@@ -4,6 +4,7 @@
 import { describe, expect, test } from "vitest";
 import { continueMarkup, indentListLess, indentListMore } from "./input-assist";
 import { press } from "./test-utils";
+import { renderBody } from "../lib/export-html";
 
 describe("Enter の入力補助", () => {
   test("箇条書きを継続する", () => {
@@ -104,35 +105,35 @@ describe("番号付きの字下げで番号を振り直す（ADR-0066）", () =>
 
   test("Tab で入れ子は 1 から、続く親は詰める", () => {
     expect(press(indentListMore, list)).toBe(
-      "1. あ\n2. か\n  1. さ｜\n3. た\n4. な\n5. お",
+      "1. あ\n2. か\n   1. さ｜\n3. た\n4. な\n5. お",
     );
   });
 
   test("続けて次の行も Tab すると入れ子の 2 になる", () => {
     expect(
-      press(indentListMore, "1. あ\n2. か\n  1. さ\n3. た｜\n4. な\n5. お"),
-    ).toBe("1. あ\n2. か\n  1. さ\n  2. た｜\n3. な\n4. お");
+      press(indentListMore, "1. あ\n2. か\n   1. さ\n3. た｜\n4. な\n5. お"),
+    ).toBe("1. あ\n2. か\n   1. さ\n   2. た｜\n3. な\n4. お");
   });
 
   test("Shift+Tab で親に戻すと親の続きになり、後ろも詰め直す", () => {
     expect(
-      press(indentListLess, "1. あ\n2. か\n  1. さ\n  2. た｜\n3. な\n4. お"),
-    ).toBe("1. あ\n2. か\n  1. さ\n3. た｜\n4. な\n5. お");
+      press(indentListLess, "1. あ\n2. か\n   1. さ\n   2. た｜\n3. な\n4. お"),
+    ).toBe("1. あ\n2. か\n   1. さ\n3. た｜\n4. な\n5. お");
   });
 
   test("先頭の番号は保つ（3 から始めたリストは 3 のまま）。`)` も保つ", () => {
     expect(press(indentListMore, "3) a\n4) b｜\n5) c")).toBe(
-      "3) a\n  1) b｜\n4) c",
+      "3) a\n   1) b｜\n4) c",
     );
   });
 
   test("空行で切れた別のリストと、点の箇条書きは触らない", () => {
     expect(press(indentListMore, "1. a\n2. b｜\n\n1. x\n2. y")).toBe(
-      "1. a\n  1. b｜\n\n1. x\n2. y",
+      "1. a\n   1. b｜\n\n1. x\n2. y",
     );
     // 点の行が間にあると、同じ深さの番号はそこで切れて 1 から
     expect(press(indentListMore, "- 点\n1. a\n2. b｜")).toBe(
-      "- 点\n1. a\n  1. b｜",
+      "- 点\n1. a\n   1. b｜",
     );
   });
 
@@ -140,10 +141,138 @@ describe("番号付きの字下げで番号を振り直す（ADR-0066）", () =>
     const ten = Array.from({ length: 10 }, (_, i) => `${i + 1}. 項`).join("\n");
     // 10 行目を字下げ → 入れ子の 1
     const result = press(indentListMore, ten.replace("10. 項", "10. 項｜"));
-    expect(result?.split("\n")[9]).toBe("  1. 項｜");
+    expect(result?.split("\n")[9]).toBe("   1. 項｜");
     // 2 行目を字下げ → 3〜10 が 2〜9 に（10. → 9. で桁が減る）
     const shifted = press(indentListMore, ten.replace("2. 項", "2. 項｜"));
     expect(shifted?.split("\n").slice(-2)).toEqual(["8. 項", "9. 項"]);
-    expect(shifted?.split("\n")[1]).toBe("  1. 項｜");
+    expect(shifted?.split("\n")[1]).toBe("   1. 項｜");
+  });
+});
+
+// 番号の下は、親の本文が始まる桁（`1. ` なら 3）まで下げないと入れ子にならない。
+// 2 つだけ下げると、画面では入れ子・書き出しでは平らになっていた
+describe("書き出しでも入れ子になる字下げ（33-3 / ADR-0066 の追記）", () => {
+  /// 書き出した HTML の、項目ごとの深さ（`あ1 か1 さ2`）
+  function depths(source: string): string {
+    const html = renderBody(source, new Map(), new Map(), new Map());
+    let depth = 0;
+    let out = "";
+    for (const [, tag, text] of html.matchAll(
+      /<(\/?[ou]l)[^>]*>|<[^>]*>|([^<>\s]+)/g,
+    )) {
+      if (tag) depth += tag.startsWith("/") ? -1 : 1;
+      else if (text) out += `${out ? " " : ""}${text}${depth}`;
+    }
+    return out;
+  }
+
+  test("test_番号の下に下げた項目は_書き出しでも入れ子", () => {
+    const result = press(indentListMore, "1. あ\n2. か\n3. さ｜\n4. た");
+    expect(result).toBe("1. あ\n2. か\n   1. さ｜\n3. た");
+    expect(depths(result!.replace("｜", ""))).toBe("あ1 か1 さ2 た1");
+  });
+
+  test("test_番号の下に点の項目を下げる", () => {
+    expect(press(indentListMore, "1. 甲\n- 乙｜\n")).toBe("1. 甲\n   - 乙｜\n");
+  });
+
+  test("test_点の下は空白 2 つのまま", () => {
+    expect(press(indentListMore, "- 甲\n- 乙｜")).toBe("- 甲\n  - 乙｜");
+    expect(press(indentListMore, "- [ ] 甲\n- [ ] 乙｜")).toBe(
+      "- [ ] 甲\n  - [ ] 乙｜",
+    );
+  });
+
+  test("test_2 桁の番号の下は空白 4 つ", () => {
+    expect(press(indentListMore, "10. 甲\n11. 乙｜")).toBe(
+      "10. 甲\n    1. 乙｜",
+    );
+  });
+
+  test("test_先に下げた項目があれば_同じ桁に揃える", () => {
+    expect(press(indentListMore, "- 甲\n\t- 乙\n- 丙｜")).toBe(
+      "- 甲\n\t- 乙\n\t- 丙｜",
+    );
+    expect(press(indentListMore, "1. 甲\n    1. 乙\n2. 丙｜")).toBe(
+      "1. 甲\n    1. 乙\n    2. 丙｜",
+    );
+  });
+
+  test("test_空行や続きの段落が挟まっても_親の桁まで下げる", () => {
+    expect(press(indentListMore, "1. 甲\n\n2. 乙｜")).toBe(
+      "1. 甲\n\n   2. 乙｜",
+    );
+    expect(press(indentListMore, "1. 甲\n   つづき\n2. 乙｜")).toBe(
+      "1. 甲\n   つづき\n   1. 乙｜",
+    );
+  });
+
+  test("test_前の版で空白 2 つにした入れ子も_同じリストの字下げで整える", () => {
+    const result = press(
+      indentListMore,
+      "1. あ\n2. か\n  1. さ\n3. た｜\n4. な",
+    );
+    expect(result).toBe("1. あ\n2. か\n   1. さ\n   2. た｜\n3. な");
+    expect(depths(result!.replace("｜", ""))).toBe("あ1 か1 さ2 た2 な1");
+  });
+
+  test("test_振り直しで親の番号の桁が増えたら_子も下げ直す", () => {
+    const before = [
+      ...Array.from({ length: 8 }, (_, i) => `${i + 1}. 項`),
+      "   1. 子",
+      "9. 親",
+      "   1. 孫",
+    ].join("\n");
+    const result = press(indentListLess, before.replace("子", "子｜"));
+    expect(result?.split("\n").slice(-3)).toEqual([
+      "9. 子｜",
+      "10. 親",
+      "    1. 孫",
+    ]);
+    expect(depths(result!.replace("｜", ""))).toMatch(/子1 親1 孫2$/);
+  });
+
+  test("test_Shift_Tab_は親と同じ桁へ戻す_下げすぎた項目は子の桁へ", () => {
+    expect(press(indentListLess, "1. 甲\n   - 乙｜")).toBe("1. 甲\n- 乙｜");
+    expect(press(indentListLess, "- 甲\n    - 乙｜")).toBe("- 甲\n  - 乙｜");
+    expect(press(indentListLess, "- 甲\n\t- 乙\n\t\t- 丙｜")).toBe(
+      "- 甲\n\t- 乙\n\t- 丙｜",
+    );
+  });
+
+  test("test_空の項目の_Enter_も親と同じ桁へ戻す", () => {
+    expect(press(continueMarkup, "1. 甲\n   1. 乙\n   2. ｜")).toBe(
+      "1. 甲\n   1. 乙\n2. ｜",
+    );
+  });
+
+  test("test_入れ子になった番号は_いつも 1 から（1 以外は段落を割れない）", () => {
+    const result = press(indentListMore, "- 甲\n7. 乙｜");
+    expect(result).toBe("- 甲\n  1. 乙｜");
+    expect(depths(result!.replace("｜", ""))).toBe("甲1 乙2");
+  });
+
+  test("test_子を持つ項目を動かしても_子は子のまま", () => {
+    // `- ` の下（2）へ動かすと、3 に居た子が 1 字だけ深い並びになる
+    const more = press(indentListMore, "- 甲\n1. 乙｜\n   - 丙");
+    expect(more).toBe("- 甲\n  1. 乙｜\n     - 丙");
+    // 浅くすると、子が下げすぎになる（段落の続きと読まれる）
+    const less = press(indentListLess, "- 甲\n\t- 乙｜\n\t\t- 丙");
+    expect(less).toBe("- 甲\n- 乙｜\n  - 丙");
+    expect(depths(less!.replace("｜", ""))).toBe("甲1 乙1 丙2");
+  });
+
+  test("test_項目の中のコードは_リストとして数えない・変えない", () => {
+    const code = "   ```\n         1. 例\n   7. 例\n   ```";
+    expect(press(indentListMore, `1. 甲\n${code}\n2. 乙｜`)).toBe(
+      `1. 甲\n${code}\n   2. 乙｜`,
+    );
+  });
+
+  test("test_1 字だけずれた並びは_作りを変えない", () => {
+    // CommonMark では同じ段の項目。字下げの意図かどうか分からないので触らない
+    expect(press(indentListMore, "- 甲\n - 乙\n- 丙\n- 丁｜")).toBe(
+      "- 甲\n - 乙\n- 丙\n  - 丁｜",
+    );
   });
 });

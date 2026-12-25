@@ -14,14 +14,18 @@ import { keymap } from "@codemirror/view";
 import { insertTab } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 
-export const INDENT = "  ";
-
 import {
   BULLET_ITEM_RE as BULLET_RE,
   BULLET_TASK_RE as TASK_RE,
   ORDERED_PARTS_RE as ORDERED_RE,
 } from "../markdown/syntax";
-import { indentWidth } from "../markdown/indent";
+import {
+  deeperLead,
+  renumberList,
+  settleIndent,
+  shallowerLead,
+} from "./list-depth";
+
 const QUOTE_RE = /^[ \t]*>[ \t]?/;
 const LEADING_SPACE_RE = /^[ \t]+/;
 
@@ -116,16 +120,9 @@ function continuationOf(line: string, marker: Marker): string {
   }
 }
 
-/// 字下げ 1 段ぶん（タブ 1 つ、または空白 2 つ）を外した行。字下げが無ければ null。
-/// タブで字下げしたリストでも解除と Shift+Tab が効くように（21-4）
-function dropIndentUnit(line: string): string | null {
-  if (line.startsWith("\t")) return line.slice(1);
-  if (line.startsWith(INDENT)) return line.slice(INDENT.length);
-  return null;
-}
-
 /// 空の項目を 1 段浅くする（§5.5-2 の 2 段階解除）。
-function outdent(line: string, marker: Marker): string {
+function outdent(state: EditorState, at: Line, marker: Marker): string {
+  const line = at.text;
   if (marker.kind === "quote") {
     const stripped = line.replace(QUOTE_RE, "");
     return stripped.trim() ? stripped : stripped.trimEnd();
@@ -133,7 +130,26 @@ function outdent(line: string, marker: Marker): string {
   // 引用の中のリスト: リストの印だけ外して引用の頭は残す
   const head = quoteHead(line);
   if (head) return head;
-  return dropIndentUnit(line) ?? "";
+  const lead = shallowerLead(linesUpTo(state, at.number), at.number - 1);
+  return lead === null ? "" : lead + line.trimStart();
+}
+
+/// 文書の先頭から `lineNumber` 行目まで（親の項目を上に探すため）。コードの中の
+/// `- ` は項目ではないので、空行に見せる
+function linesUpTo(state: EditorState, lineNumber: number): string[] {
+  const end = state.doc.line(lineNumber).to;
+  const lines = state.sliceDoc(0, end).split("\n");
+  syntaxTree(state).iterate({
+    to: end,
+    enter: (node) => {
+      if (node.name !== "FencedCode") return;
+      const last = Math.min(state.doc.lineAt(node.to).number, lineNumber);
+      for (let n = state.doc.lineAt(node.from).number; n <= last; n++) {
+        lines[n - 1] = "";
+      }
+    },
+  });
+  return lines;
 }
 
 /// Enter: リスト・引用のマーカー継続、空項目の段階的解除、コードの字下げ継承。
@@ -184,7 +200,7 @@ export const continueMarkup: StateCommand = ({ state, dispatch }) => {
 
   if (!line.text.slice(marker.length).trim()) {
     // 空の項目: 改行せず 1 段浅くする
-    const text = outdent(line.text, marker);
+    const text = outdent(state, line, marker);
     dispatch(
       state.update({
         changes: { from: line.from, to: line.to, insert: text },
@@ -208,58 +224,30 @@ export const continueMarkup: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
-/// 番号付きの番号を振り直す（ADR-0066。要望 2026-09-17）。
-/// `lines` は空行で切れるまでの 1 つのリスト（字下げを変えたあとの字面）。
-/// 同じ深さの並びを 1 つの組として数え、入れ子は 1 から、親は続きから。
-/// 先頭の組だけ元の番号から始める（`3.` で始めたリストを `1.` に戻さない）。
-/// 点の箇条書きが同じ深さに挟まると、番号の組はそこで切れる（CommonMark でも
-/// 別のリスト）。返すのは行番号（lines の添字）ごとの新しい行。変わらない行は同じ字
-function renumberList(lines: readonly string[]): string[] {
-  type Level = { width: number; next: number | null }; // null = 点の組
-  const stack: Level[] = [];
-  let first = true;
-  return lines.map((line) => {
-    const ordered = ORDERED_RE.exec(line);
-    if (!ordered && !BULLET_RE.test(line)) return line;
-    const lead = LEADING_SPACE_RE.exec(line)?.[0] ?? "";
-    const width = indentWidth(lead);
-    while (stack.length && stack[stack.length - 1].width > width) stack.pop();
-    const top = stack[stack.length - 1];
-    if (!ordered) {
-      if (top && top.width === width) top.next = null;
-      else stack.push({ width, next: null });
-      return line;
-    }
-    const [head, indent, digits, delimiter, gap] = ordered;
-    let number: number;
-    if (top && top.width === width && top.next !== null) {
-      number = top.next;
-      top.next = number + 1;
-    } else {
-      number = first ? Number(digits) : 1;
-      if (top && top.width === width) top.next = number + 1;
-      else stack.push({ width, next: number + 1 });
-    }
-    first = false;
-    if (String(number) === digits) return line;
-    return `${indent}${number}${delimiter}${gap}${line.slice(head.length)}`;
-  });
-}
-
-/// この行を含むリストの範囲（空行・リストでない行で切る）。行番号の [先頭, 末尾]
+/// この行を含むリストの範囲（空行・地の文・コードで切る。項目に続く字下げした行は
+/// 含める）。行番号の [先頭, 末尾]
 function listBlockAround(
   state: EditorState,
   lineNumber: number,
 ): [number, number] {
-  const isItem = (n: number) => {
-    const kind = markerOf(state.doc.line(n).text)?.kind;
-    return kind !== undefined && kind !== "quote";
+  const isPart = (n: number) => {
+    const { text, from } = state.doc.line(n);
+    const kind = markerOf(text)?.kind;
+    if (kind === "quote" || fenceAround(state, from)) return false;
+    return kind !== undefined || /^[ \t]+(?!`{3}|~{3})\S/.test(text);
   };
   let start = lineNumber;
-  while (start > 1 && isItem(start - 1)) start--;
+  while (start > 1 && isPart(start - 1)) start--;
   let end = lineNumber;
-  while (end < state.doc.lines && isItem(end + 1)) end++;
+  while (end < state.doc.lines && isPart(end + 1)) end++;
   return [start, end];
+}
+
+/// 書き換えうる行頭の長さ（番号の項目は番号まで、点の項目は字下げだけ）
+function headLength(line: string): number {
+  return (
+    (ORDERED_RE.exec(line) ?? LEADING_SPACE_RE.exec(line))?.[0].length ?? 0
+  );
 }
 
 function indentList(forward: boolean): StateCommand {
@@ -273,46 +261,36 @@ function indentList(forward: boolean): StateCommand {
     // 引用の中のリスト（`> - a`）は `>` の前に空白を足すことになるので、通常の
     // タブ挿入に譲る（引用の入れ子にはならない。再レビュー 2026-09-25 / 21-5）
     if (quoteHead(line.text)) return false;
-    if (!forward && dropIndentUnit(line.text) === null) return false;
 
-    // 字下げを変えたあとの字面で、リスト全体の番号を振り直す（ADR-0066）。
-    // 1 つの取り消しで戻るよう、字下げと番号の書き換えは同じ transaction に載せる
+    // 字下げを変えたあとの字面で、リスト全体の字下げと番号を整える（ADR-0066）。
+    // 1 つの取り消しで戻るよう、全部同じ transaction に載せる
     const [start, end] = listBlockAround(state, line.number);
     const before: string[] = [];
     for (let n = start; n <= end; n++) before.push(state.doc.line(n).text);
-    const at = line.number - start;
-    before[at] = forward
-      ? INDENT + before[at]
-      : (dropIndentUnit(before[at]) ?? before[at]);
-    const after = renumberList(before);
+    const above = linesUpTo(state, line.number).slice(0, start - 1);
+    const settled = [...above, ...settleIndent(before)];
+    const at = line.number - 1;
+    const lead = forward ? deeperLead(settled, at) : shallowerLead(settled, at);
+    if (lead === null) return false;
+    settled[at] = lead + settled[at].trimStart();
+    // 振り直しで親の番号の桁が変わると、子の字下げも変わる
+    const after = settleIndent(
+      renumberList(settled.slice(start - 1)),
+      line.number - start,
+    );
 
     const changes: { from: number; to: number; insert: string }[] = [];
     for (let n = start; n <= end; n++) {
       const current = state.doc.line(n);
       const next = after[n - start];
-      if (n === line.number || next !== current.text) {
-        // 行頭（字下げ + 番号）だけを書き換える。本文はカーソルごと動かさない
-        const oldHead = ORDERED_RE.exec(current.text)?.[0].length ?? 0;
-        const newHead = ORDERED_RE.exec(next)?.[0].length ?? 0;
-        if (oldHead && newHead) {
-          changes.push({
-            from: current.from,
-            to: current.from + oldHead,
-            insert: next.slice(0, newHead),
-          });
-        } else if (n === line.number) {
-          changes.push(
-            forward
-              ? { from: current.from, to: current.from, insert: INDENT }
-              : {
-                  from: current.from,
-                  // 外した字下げ 1 段の長さ（タブなら 1、空白なら 2）
-                  to: current.from + (current.text.length - next.length),
-                  insert: "",
-                },
-          );
-        }
-      }
+      if (next === current.text) continue;
+      // 行頭（字下げ + 番号）だけを書き換える。本文はカーソルごと動かさない
+      const oldHead = headLength(current.text);
+      changes.push({
+        from: current.from,
+        to: current.from + oldHead,
+        insert: next.slice(0, next.length - (current.length - oldHead)),
+      });
     }
     dispatch(
       state.update({
