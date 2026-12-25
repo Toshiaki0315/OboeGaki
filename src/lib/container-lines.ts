@@ -76,7 +76,8 @@ const COLON_RUN_RE =
 ///   markdown-it-container は閉じを探すときに中のフェンスを見ないので、コードの
 ///   中の `:::` で閉じていた（画面は閉じない。22-1）
 /// - それ以外の `:::` の行（閉じの無い開き・開いている間の開き・字下げや引用の
-///   中の開き・余った閉じ）は、頭のコロンを `\:` と逃がして字のまま出す。
+///   中の開き・余った閉じ）は、頭のコロンを全部 `\:` と逃がして字のまま出す
+///   （1 つ目だけだと、残りの `::` が蛍光ペンの印に見える）。
 ///   markdown-it-container は入れ子を組み、閉じの無い開きも文書末まで伸ばす
 ///   ので、そのまま渡すと画面と食い違う（ADR-0069 の決定 3）
 /// - コードと数式ブロックの中は 1 字も変えない
@@ -112,7 +113,7 @@ export function forMarkdownIt(text: string): string {
       if (verbatim.has(index)) return line;
       return line.replace(
         COLON_RUN_RE,
-        (_, head: string, run: string) => `${head}\\${run}`,
+        (_, head: string, run: string) => head + run.replace(/:/g, "\\:"),
       );
     })
     .join("\n");

@@ -21,6 +21,19 @@ const delimForLength: readonly (DelimiterType | null)[] = [
 
 const ASTERISK = 42;
 
+/// 緩和の本体（T4）。CommonMark の句読点の条件を外し、空白だけを見る。
+/// `before` と `after` は印の列の前後の 1 字（端なら空）。`~~` `::` と、書き出しの
+/// markdown-it（lib/relaxed-delimiters）も同じ規則で対にする
+export function relaxedFlanking(
+  before: string,
+  after: string,
+): { canOpen: boolean; canClose: boolean } {
+  return {
+    canOpen: after !== "" && !/\s/.test(after),
+    canClose: before !== "" && !/\s/.test(before),
+  };
+}
+
 export const relaxedAsterisk: MarkdownConfig = {
   parseInline: [
     {
@@ -33,11 +46,10 @@ export const relaxedAsterisk: MarkdownConfig = {
         const length = end - pos;
         // 参照実装は完全一致長でしか対にしないので、4 個以上はただの文字
         if (length > 3) return end;
-        const before = pos > cx.offset ? cx.slice(pos - 1, pos) : "";
-        const after = end < cx.end ? cx.slice(end, end + 1) : "";
-        // ここが緩和の本体。CommonMark の句読点条件を外し、空白だけを見る
-        const canOpen = after !== "" && !/\s/.test(after);
-        const canClose = before !== "" && !/\s/.test(before);
+        const { canOpen, canClose } = relaxedFlanking(
+          pos > cx.offset ? cx.slice(pos - 1, pos) : "",
+          end < cx.end ? cx.slice(end, end + 1) : "",
+        );
         if (!canOpen && !canClose) return end; // 消費だけして装飾にしない
         return cx.addDelimiter(
           delimForLength[length]!,

@@ -18,6 +18,7 @@ import { splitFenceInfo } from "../markdown/fence-info";
 import { DEFAULT_SUMMARY } from "../editor/details-container";
 import { splitImageAlt } from "../markdown/image-size";
 import { escapeHtml } from "./html-escape";
+import { relaxedDelimiters } from "./relaxed-delimiters";
 import { parseColorSpan, styleAttribute } from "./text-color";
 import {
   DEFAULT_NOTE_KIND,
@@ -33,8 +34,6 @@ import { proseLines } from "../markdown/prose-lines";
 // 名前で import すると別物と判定されるため）
 type Md = InstanceType<typeof MarkdownIt>;
 type InlineRule = Parameters<Md["inline"]["ruler"]["before"]>[2];
-
-const ASCII_WORD = /[A-Za-z0-9_]/;
 
 const COLOR_SPAN_OPEN_RE = /^<span\s+style\s*=\s*"([^"]*)"\s*>/i;
 const SPAN_OPEN_RE = /^<span(?:\s[^>]*)?>/i;
@@ -106,47 +105,6 @@ const colorSpanRule: InlineRule = (state, silent) => {
     state.push("color_span_close", "span", -1);
   }
   state.pos = close.to;
-  return true;
-};
-
-/// `::目立つ::` を <mark> にする独自インライン規則（エディタの Highlight と同じ記法）
-const highlightRule: InlineRule = (state, silent) => {
-  const source = state.src;
-  const start = state.pos;
-  if (!source.startsWith("::", start)) return false;
-  // `::` が ASCII の単語に食い込んでいるときはマーカーにしない
-  // （std::vector::size を守る。エディタ側 extended-inline.ts と同じ規則）
-  const before = source[start - 1];
-  const afterPair = source[start + 2];
-  if (
-    before !== undefined &&
-    ASCII_WORD.test(before) &&
-    afterPair !== undefined &&
-    ASCII_WORD.test(afterPair)
-  ) {
-    return false;
-  }
-  // 開き = 直後が空白でない（エディタ側の緩和 flanking と同じ向き）
-  const head = source[start + 2];
-  if (head === undefined || /[\s:]/.test(head)) return false;
-  const close = source.indexOf("::", start + 2);
-  if (close < 0) return false;
-  const inner = source.slice(start + 2, close);
-  if (!inner.trim() || /\n/.test(inner)) return false;
-  if (/\s$/.test(inner)) return false; // 閉じ = 直前が空白でない
-  if (!silent) {
-    const open = state.push("mark_open", "mark", 1);
-    open.markup = "::";
-    // 中身もふつうの Markdown として組む（エディタは中を解析する。以前は素の
-    // 字として `**` が残った = 21-4）。入れ子の解析には別の配列を渡す
-    // （colorSpanRule と同じ理由）
-    const nested: typeof state.tokens = [];
-    state.md.inline.parse(inner, state.md, state.env, nested);
-    state.tokens.push(...nested);
-    const closeToken = state.push("mark_close", "mark", -1);
-    closeToken.markup = "::";
-  }
-  state.pos = close + 2;
   return true;
 };
 
@@ -340,7 +298,9 @@ function alignRender(kind: "center" | "right") {
 
 function renderer() {
   const md = new MarkdownIt("commonmark", { html: false })
-    .enable(["table", "strikethrough"])
+    .enable(["table"])
+    // `*` `~~` `::` は画面と同じ規則で対にする（ADR-0072）
+    .use(relaxedDelimiters)
     .use(footnote)
     .use(taskLists)
     // `:::note info` の囲み（B-3 / Qiita 記法）
@@ -387,7 +347,6 @@ function renderer() {
     const { id, noteId } = tokens[index].meta as { id: number } & EmbeddedMeta;
     return `${noteId ? `-${noteId}-` : ""}${id + 1}`;
   };
-  md.inline.ruler.before("emphasis", "oboegaki_highlight", highlightRule);
   // 文字色の span（ADR-0061）。生の HTML は通さないまま、色だけ組み直す
   md.inline.ruler.before("emphasis", "oboegaki_color_span", colorSpanRule);
   md.renderer.rules.color_span_open = (tokens, index) =>

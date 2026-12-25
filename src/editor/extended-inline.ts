@@ -18,6 +18,7 @@ import type {
 } from "@lezer/markdown";
 import { Tag, tags } from "@lezer/highlight";
 import { mathSpanAt } from "../markdown/math-span";
+import { relaxedFlanking } from "./relaxed-emphasis";
 
 /// ハイライト（`::目立つ::`）のスタイル付けに使う専用タグ。
 export const highlightTag = Tag.define();
@@ -51,11 +52,14 @@ const NEWLINE = 10; // \n
 const PIPE = 124; // |
 const DOLLAR = 36; // $
 
-const ASCII_WORD = /[A-Za-z0-9_]/;
+/// ASCII の単語の字か（`::` が識別子に食い込んでいるかを見る。空は false）
+export function asciiWord(char: string): boolean {
+  return /[A-Za-z0-9_]/.test(char);
+}
 
 function asciiWordAt(cx: InlineContext, pos: number): boolean {
   if (pos < cx.offset || pos >= cx.end) return false;
-  return ASCII_WORD.test(cx.slice(pos, pos + 1));
+  return asciiWord(cx.slice(pos, pos + 1));
 }
 
 /// 長さ 2 完全一致のデリミタを、緩和 flanking で登録する共通部。
@@ -69,10 +73,10 @@ function parsePair(
   while (end < cx.end && cx.char(end) === code) end++;
   // 参照実装は完全一致長でしか対にしないので、2 以外はただの文字
   if (end - pos !== 2) return end;
-  const before = pos > cx.offset ? cx.slice(pos - 1, pos) : "";
-  const after = end < cx.end ? cx.slice(end, end + 1) : "";
-  const canOpen = after !== "" && !/\s/.test(after);
-  const canClose = before !== "" && !/\s/.test(before);
+  const { canOpen, canClose } = relaxedFlanking(
+    pos > cx.offset ? cx.slice(pos - 1, pos) : "",
+    end < cx.end ? cx.slice(end, end + 1) : "",
+  );
   if (!canOpen && !canClose) return end;
   return cx.addDelimiter(delim, pos, end, canOpen, canClose);
 }
