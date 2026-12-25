@@ -328,3 +328,15 @@ describe("表の列の揃え（31-9）", () => {
     expect(cells).toEqual([...row, ...row]);
   });
 });
+
+describe("表のセルの改行とノートへのリンク（33-4 / 33-5）", () => {
+  test("test_セルの改行の印は改行になり_リンクは名前だけになる", async () => {
+    const xml = await documentXml(
+      "| a |\n| --- |\n| 一<br>二<br> |\n\n[[設計|手引き]]を見る\n",
+    );
+    expect(xml).not.toContain("&lt;br");
+    expect(xml.match(/<w:br\/>/g)).toHaveLength(1);
+    expect(xml).toContain("手引き");
+    expect(xml).not.toContain("[[");
+  });
+});

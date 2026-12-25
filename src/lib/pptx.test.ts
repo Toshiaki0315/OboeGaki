@@ -596,6 +596,20 @@ describe("表のセル（棚卸し 2026-09-17）", () => {
       /<a:rPr[^>]*\bb="1"[^>]*>(?:(?!<\/a:r>).)*<a:t>c<\/a:t>/s,
     );
   });
+
+  test("test_セルの中の改行の印は改行になる（ADR-0028 / 33-4）", async () => {
+    const xml = await allSlides(
+      "# 題\n\n## A\n\n| h |\n| --- |\n| 一<br>**二**<BR/><br>三<br> |\n",
+    );
+    const cell = /<a:tc>(?:(?!<\/a:tc>).)*一.*?<\/a:tc>/s.exec(xml)![0];
+    const lines = cell
+      .split(/<a:br\/?>|<\/a:p>/)
+      .map((part) =>
+        [...part.matchAll(/<a:t>([^<]*)/g)].map((m) => m[1]).join(""),
+      );
+    expect(lines.slice(0, 4)).toEqual(["一", "二", "", "三"]);
+    expect(lines.slice(4).join("")).toBe("");
+  });
 });
 
 describe("GR-01: pptx.ts に枠の数字を直に書かない（21-15）", () => {

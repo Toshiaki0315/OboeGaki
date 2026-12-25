@@ -466,6 +466,17 @@ describe("splitDeck", () => {
     });
   });
 
+  test("test_表のセルの改行の印は改行の字に_本文では今までどおり落とす（33-4）", () => {
+    const deck = splitDeck(
+      "## A\n\n| h |\n| --- |\n| 一 <br> 二<br> |\n| <br><br>三 |\n\n本<br>文\n",
+    );
+    const [table, body] = deck.slides[0].blocks;
+    expect(
+      table.kind === "table" && table.rows.map((row) => plainText(row[0])),
+    ).toEqual(["h", "一\n二", "\n\n三"]);
+    expect(body.kind === "paragraph" && plainText(body.runs)).toBe("本文");
+  });
+
   test("表のセル: `\\|` は区切りでなく字_装飾は run に_空のセルは列を保つ", () => {
     // 行のまま `split("|")` していたので、`\|` で列がずれ、`**` がそのまま
     // 載っていた（棚卸し 2026-09-17）

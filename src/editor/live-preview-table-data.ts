@@ -5,6 +5,7 @@ import { type EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
 import { tableAlign, type TableAlign } from "../markdown/table-align";
+import { isCellBreak } from "../markdown/cell-break";
 export type { TableAlign };
 
 /// 表 widget に渡すデータ（ADR-0035）。抽出は純関数で行いテストする。
@@ -28,10 +29,6 @@ const CELL_KINDS: Record<string, string> = {
   Hashtag: "tag",
 };
 const CELL_RAW = new Set(["Link", "Image", "Autolink", "WikiLink"]);
-// セル内の強制改行（ADR-0028）。`<br>` `<br/>` `<BR />` を同義に扱う。
-// 意味を持つのは表のセルの中だけ — 本文の <br> は文字のまま
-const FORCED_BREAK_RE = /^<br\s*\/?>$/i;
-
 const CELL_MARKS = new Set([
   "EmphasisMark",
   "CodeMark",
@@ -64,7 +61,7 @@ function cellSegments(state: EditorState, cell: SyntaxNode): CellSegment[] {
       }
       if (
         child.name === "HTMLTag" &&
-        FORCED_BREAK_RE.test(state.sliceDoc(child.from, child.to))
+        isCellBreak(state.sliceDoc(child.from, child.to))
       ) {
         out.push({ text: "\n", kinds: ["br"] }); // セル内の改行（ADR-0028）
         continue;

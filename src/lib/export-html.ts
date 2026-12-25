@@ -13,6 +13,8 @@ import container from "markdown-it-container";
 import { forMarkdownIt } from "./container-lines";
 import { renderMath } from "../editor/math";
 import { mathSpanAt } from "../markdown/math-span";
+import { CELL_BREAK_RE } from "../markdown/cell-break";
+import { wikiLinkSpanAt } from "../markdown/wikilink-span";
 import { bodyText } from "../markdown/front-matter";
 import { splitFenceInfo } from "../markdown/fence-info";
 import { DEFAULT_SUMMARY } from "../editor/details-container";
@@ -124,6 +126,36 @@ const mathRule: InlineRule = (state, silent) => {
   state.pos = found.end;
   return true;
 };
+
+/// `[[名前]]` / `[[名前|表示]]` を、画面で読める字だけにする（33-5）。行き先の
+/// ノートは書き出した先に無いので、リンクにはしない（PowerPoint と Qiita と同じ）
+const wikiLinkRule: InlineRule = (state, silent) => {
+  const { src, pos } = state;
+  // 下見（silent）では譲る。リンクの字の中（`[[[設計]]](URL)`）で一気に進むと、
+  // markdown-it が入れ子のリンクと見て、外側をリンクにしない
+  if (silent || !src.startsWith("[[", pos)) return false;
+  // 埋め込み `![[名前]]` は別の記法（展開できないものは字のまま。ADR-0058）
+  if (src[pos - 1] === "!" && src[pos - 2] !== "\\") return false;
+  const found = wikiLinkSpanAt(src.slice(0, state.posMax), pos);
+  if (!found) return false;
+  state.pending += src.slice(found.shown.from, found.shown.to);
+  state.pos = found.end;
+  return true;
+};
+
+/// 表のセルの中の `<br>` を改行にする（ADR-0028 / 33-4）。セルの外では字のまま
+const cellBreakRule: InlineRule = (state, silent) => {
+  if (state.src[state.pos] !== "<") return false;
+  if (!(state.env as InlineEnv).inCell) return false;
+  const found = CELL_BREAK_RE.exec(state.src.slice(state.pos, state.posMax));
+  if (!found) return false;
+  if (!silent) state.push("hardbreak", "br", 0);
+  state.pos += found[0].length;
+  return true;
+};
+
+/// 字の段の解析に渡す印。いま表のセルを組んでいるか
+type InlineEnv = { inCell?: boolean };
 
 /// `$$` だけの行で挟んだブロックを MathML にする（エディタの MathBlock と対）。
 const mathBlockRule = (
@@ -336,17 +368,26 @@ function renderer() {
       render: alignRender("right"),
     });
   md.core.ruler.at("inline", (state) => {
-    for (const token of state.tokens) {
-      if (token.type !== "inline" || token.meta?.embedded) continue;
-      token.children ??= [];
-      state.md.inline.parse(token.content, state.md, state.env, token.children);
-    }
+    const env = state.env as InlineEnv;
+    state.tokens.forEach((token, index) => {
+      if (token.type !== "inline" || token.meta?.embedded) return;
+      const children = (token.children ??= []);
+      env.inCell = /^t[dh]_open$/.test(state.tokens[index - 1]?.type ?? "");
+      state.md.inline.parse(token.content, state.md, state.env, children);
+      // 終わりの改行の印は空の行を作らない（ADR-0028 の追記。ブラウザと同じ）
+      if (env.inCell && children[children.length - 1]?.type === "hardbreak") {
+        children.pop();
+      }
+    });
+    delete env.inCell;
   });
   // 脚注の行き先（`#fn1`）。埋め込んだノートの脚注は別の行き先にする（32-7）
   md.renderer.rules.footnote_anchor_name = (tokens, index) => {
     const { id, noteId } = tokens[index].meta as { id: number } & EmbeddedMeta;
     return `${noteId ? `-${noteId}-` : ""}${id + 1}`;
   };
+  md.inline.ruler.before("link", "oboegaki_wikilink", wikiLinkRule);
+  md.inline.ruler.before("emphasis", "oboegaki_cell_break", cellBreakRule);
   // 文字色の span（ADR-0061）。生の HTML は通さないまま、色だけ組み直す
   md.inline.ruler.before("emphasis", "oboegaki_color_span", colorSpanRule);
   md.renderer.rules.color_span_open = (tokens, index) =>

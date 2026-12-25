@@ -469,9 +469,10 @@ function placeBlocks(
       // セルの中身は run ごと（太字・斜体・等幅・色。記号は出さない）
       const rows = cells.map((row, index) =>
         row.map((cell, column) => ({
-          text: cell.map((run) => ({
+          text: cell.flatMap(cellLines).map(({ run, breakBefore }) => ({
             text: run.text,
             options: {
+              ...(breakBefore ? { softBreakBefore: true } : {}),
               ...(run.bold || index === 0 ? { bold: true } : {}),
               ...(run.italic ? { italic: true } : {}),
               ...(run.strike ? { strike: "sngStrike" as const } : {}),
@@ -500,6 +501,14 @@ function placeBlocks(
       });
     }
   }
+}
+
+/// セルの中の改行（`<br>`。ADR-0028）で run を分ける。改行の後ろの run に印を付ける
+function cellLines(run: Run): { run: Run; breakBefore: boolean }[] {
+  return run.text.split("\n").map((text, index) => ({
+    run: { ...run, text },
+    breakBefore: index > 0,
+  }));
 }
 
 function placeImages(

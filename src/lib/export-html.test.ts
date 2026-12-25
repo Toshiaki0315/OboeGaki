@@ -506,3 +506,60 @@ describe("段落と見出しを寄せる囲み（22-3 / ADR-0069）", () => {
     );
   });
 });
+
+describe("表のセルの改行（ADR-0028 / 33-4）", () => {
+  const table = (cell: string) => `| a |\n| --- |\n| ${cell} |\n`;
+
+  test.each(["一<br>二", "一<br/>二", "一 <BR /> 二"])(
+    "test_セルの中の改行の印は改行になる: %s",
+    (cell) => {
+      expect(renderBody(table(cell))).toMatch(/<td>一\s*<br \/>\s*二<\/td>/);
+    },
+  );
+
+  test("test_装飾の中でも効き_コードの中では字のまま", () => {
+    expect(renderBody(table("**一<br>二**"))).toMatch(
+      /<strong>一<br \/>\s*二<\/strong>/,
+    );
+    expect(renderBody(table("`<br>`"))).toContain("<code>&lt;br&gt;</code>");
+  });
+
+  test("test_セルの終わりの印は空の行を作らない_途中は残す", () => {
+    expect(renderBody(table("一<br>"))).toContain("<td>一</td>");
+    expect(renderBody(table("一<br><br>二")).match(/<br \/>/g)).toHaveLength(2);
+  });
+
+  test("test_表の外では字のまま", () => {
+    expect(renderBody("一<br>二\n")).toContain("一&lt;br&gt;二");
+  });
+});
+
+describe("ノートへのリンク（33-5）", () => {
+  test.each([
+    ["[[設計]]を見る", "<p>設計を見る</p>"],
+    ["[[設計|手引き]]を見る", "<p>手引きを見る</p>"],
+    ["[[a_b_c]]と[[*x*]]", "<p>a_b_cと*x*</p>"],
+    [
+      "[**[[設計]]**](https://e.com)",
+      '<p><a href="https://e.com"><strong>設計</strong></a></p>',
+    ],
+  ])("test_角かっこを出さず_画面と同じ字だけを出す: %s", (text, expected) => {
+    expect(renderBody(text).trim()).toBe(expected);
+  });
+
+  test("test_表のセルでは縦棒を逃がして書く", () => {
+    expect(renderBody("| a |\n| --- |\n| [[設計\\|手引き]] |\n")).toContain(
+      "<td>手引き</td>",
+    );
+  });
+
+  test.each([
+    "[[]]",
+    "[[ ]]",
+    "`[[設計]]`",
+    "\\[[設計]]",
+    "文の中の ![[設計]] です",
+  ])("test_リンクでないものは変えない: %s", (text) => {
+    expect(renderBody(text)).toContain(text.replace(/[`\\]/g, ""));
+  });
+});

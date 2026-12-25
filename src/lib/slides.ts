@@ -25,6 +25,7 @@ import { DEFAULT_SUMMARY } from "../editor/details-container";
 import { xmlSafeText } from "./xml-safe";
 import { bodyText } from "../markdown/front-matter";
 import { splitImageAlt } from "../markdown/image-size";
+import { isCellBreak } from "../markdown/cell-break";
 import { plainText, sameStyle, type Run } from "../markdown/runs";
 import {
   hexForPptx,
@@ -521,8 +522,9 @@ function unescapeInline(raw: string): string {
 ///
 /// **記号は落とすが、装飾は落とさない。** 太字を素の文字にすると、書いた人が
 /// PowerPoint 側で付け直すことになる。入れ子のリストとコードは含めない
-/// （それぞれ別のブロックとして拾う）。
-function runsOf(text: string, node: SyntaxNode): Run[] {
+/// （それぞれ別のブロックとして拾う）。`inCell` は表のセル（`<br>` が改行になる。
+/// ADR-0028。改行は run の字の `\n` で持つ）
+function runsOf(text: string, node: SyntaxNode, inCell = false): Run[] {
   const runs: Run[] = [];
   const styles: Run[] = [];
   let pos = node.from;
@@ -554,9 +556,13 @@ function runsOf(text: string, node: SyntaxNode): Run[] {
         const tag = text.slice(child.from, child.to);
         emit(child.from);
         pos = Math.max(pos, child.to);
-        const style = spanStyleOf(tag);
-        if (style !== null) {
-          const parsed = parseColorSpan(style);
+        if (inCell && isCellBreak(tag)) {
+          runs.push({ text: "\n", ...style() });
+          return false;
+        }
+        const span = spanStyleOf(tag);
+        if (span !== null) {
+          const parsed = parseColorSpan(span);
           const hex = parsed?.color ? hexForPptx(parsed.color) : undefined;
           styles.push(hex ? { text: "", color: hex } : { text: "" });
           colorStack.push(styles.length);
@@ -638,7 +644,7 @@ function runsOf(text: string, node: SyntaxNode): Run[] {
     },
   );
   emit(node.to);
-  return tidy(runs);
+  return tidy(runs, inCell);
 }
 
 /// 区切り行（表の直下の TableDelimiter）から列の揃えを読む
@@ -676,7 +682,7 @@ function tableRows(text: string, table: SyntaxNode): Run[][][] {
             (found) => found.from >= range.from && found.to <= range.to,
           );
           if (!cell) return [];
-          return runsOf(text, cell).map((run) => ({
+          return runsOf(text, cell, true).map((run) => ({
             ...run,
             text: run.text.replace(/\\\|/g, "|"),
           }));
@@ -742,9 +748,12 @@ function linkTarget(text: string, node: SyntaxNode): string | undefined {
 
 /// 改行を空白に畳み、両端を落とし、同じ装飾の隣どうしを繋ぐ。
 /// **途中の空白は残す**（`a **b** c` の空白が消えると語が繋がる）。
-function tidy(runs: Run[]): Run[] {
+/// 表のセルの改行は書いた改行なので残す。終わりの 1 つだけ落とす（ADR-0028 の追記）
+function tidy(runs: Run[], keepBreaks = false): Run[] {
   const folded = runs
-    .map((run) => ({ ...run, text: run.text.replace(/\s*\n\s*/g, " ") }))
+    .map((run) =>
+      keepBreaks ? run : { ...run, text: run.text.replace(/\s*\n\s*/g, " ") },
+    )
     .filter((run) => run.text !== "");
   const merged: Run[] = [];
   for (const run of folded) {
@@ -753,9 +762,18 @@ function tidy(runs: Run[]): Run[] {
     else merged.push({ ...run });
   }
   if (merged.length > 0) {
-    merged[0].text = merged[0].text.replace(/^\s+/, "");
+    const first = merged[0];
     const last = merged[merged.length - 1];
-    last.text = last.text.replace(/\s+$/, "");
+    if (keepBreaks) {
+      for (const run of merged) {
+        run.text = run.text.replace(/[ \t]*\n[ \t]*/g, "\n");
+      }
+      first.text = first.text.replace(/^[ \t]+/, "");
+      last.text = last.text.replace(/[ \t]+$/, "").replace(/\n$/, "");
+    } else {
+      first.text = first.text.replace(/^\s+/, "");
+      last.text = last.text.replace(/\s+$/, "");
+    }
   }
   return merged.filter((run) => run.text !== "");
 }
