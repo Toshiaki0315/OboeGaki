@@ -48,6 +48,14 @@ describe("App の配線", () => {
     expect(body).not.toContain("setTaskDone(");
   });
 
+  test("test_リンクの図は_組めなかったことも知らせる（34-9）", () => {
+    const body =
+      /async function showLinkGraph\([\s\S]*?\n {2}\}\n/.exec(source)?.[0] ??
+      "";
+    // 失敗を握ると「組んでいます…」が残り、待っても何も出ない
+    expect(body).toContain('failureText("リンクの図を表示", error)');
+  });
+
   test("test_編集メニューの書式の項目は_すべて_App_が受ける（23-1）", () => {
     const menu = readFileSync(
       new URL("../src-tauri/src/menu.rs", import.meta.url),

@@ -154,11 +154,12 @@ pub async fn note_lock(
 
 /// 施錠を外す（`.md.enc` → `.md`）。戻したノートの場所を返す
 #[tauri::command]
-pub fn note_unlock(
+pub async fn note_unlock(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let path = guarded(&root, &path)?;
     let vault = Vault::new(&root);
     state.suppressor.mark(&path);

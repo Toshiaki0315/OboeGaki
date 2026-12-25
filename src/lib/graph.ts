@@ -138,7 +138,8 @@ export function graphToMermaid(graph: Graph, starts: string[]): string {
     if (!from || !to) continue;
     lines.push(
       edge.relation
-        ? `  ${from} -->|${escapeLabel(edge.relation)}| ${to}`
+        ? // 引用符で囲む。裸の名札は `参考(旧)` の括弧を図形の印と読む（34-9）
+          `  ${from} -->|"${escapeLabel(edge.relation)}"| ${to}`
         : `  ${from} --> ${to}`,
     );
   }

@@ -255,6 +255,14 @@ fn adopt(vault: &Vault, suppressor: &Suppressor, path: &Path) {
     index_one(vault, path);
 }
 
+/// ノートを書き換えるコマンドの順番待ち（34-10）。以前はメインスレッドが 1 つずつ
+/// 走らせていたので、同じノートを読んで書く操作（やることの完了・ピン・今日のノートへの
+/// 追記）が重ならなかった。`async` にしたあとも、その順番をここで保つ
+fn take_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 /// 同梱のノート（使い方・MCP の手引き）を置いて、場所を返す
 fn place(
     vault: &Vault,
@@ -271,6 +279,44 @@ fn place(
 mod tests {
     use super::*;
     use crate::test_support::temp_vault;
+
+    /// Tauri は同期コマンドをメインスレッドで走らせる。索引の鍵は 5 秒まで待つので、
+    /// 索引へ書くコマンドが同期だと、その間ウィンドウが固まる（34-10）
+    #[test]
+    fn test_索引へ書くコマンドは_メインスレッドを塞がない() {
+        let sources = [
+            include_str!("app.rs"),
+            include_str!("assets.rs"),
+            include_str!("folders.rs"),
+            include_str!("history.rs"),
+            include_str!("lock.rs"),
+            include_str!("notes.rs"),
+            include_str!("qiita.rs"),
+            include_str!("recovery.rs"),
+            include_str!("text.rs"),
+            include_str!("trash.rs"),
+        ];
+        let writes = [
+            "index_one(",
+            "adopt(",
+            " place(",
+            ".upsert(",
+            "db.remove(",
+            "reindex(",
+        ];
+        let mut found = 0;
+        for source in sources {
+            for command in source.split("#[tauri::command]").skip(1) {
+                let body = command.split("\n}\n").next().unwrap_or(command);
+                if !writes.iter().any(|call| body.contains(call)) {
+                    continue;
+                }
+                found += 1;
+                assert!(body.contains("pub async fn"), "同期のまま: {body}");
+            }
+        }
+        assert!(found >= 15, "見つけたのは {found} 個だけ");
+    }
 
     /// 監視を抑えるだけで索引へ入れないと、置いたノートが一覧にも検索にも出ない（34-3）
     #[test]

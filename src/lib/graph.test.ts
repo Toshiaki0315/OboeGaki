@@ -74,7 +74,7 @@ describe("graphToMermaid", () => {
     const graph = buildGraph("会議メモ", links, { depth: 1 });
     const text = graphToMermaid(graph, ["会議メモ"]);
     expect(text).toContain("graph LR");
-    expect(text).toContain("|参考文献|");
+    expect(text).toContain('|"参考文献"|');
   });
 
   test("題名の記号は名札の中で壊れない", () => {

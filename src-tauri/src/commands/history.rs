@@ -4,7 +4,6 @@
 use super::{guarded, CmdError, CmdResult, WatchState};
 use crate::autosave;
 use crate::history;
-use crate::index_db::IndexDb;
 use crate::vault::Vault;
 use std::path::Path;
 
@@ -97,22 +96,19 @@ pub fn history_read(root: String, path: String, version: String) -> CmdResult<St
 /// 版を書き戻す。戻す前に今の内容を 1 版残す（取り消せない操作を増やさない）。
 /// 返り値は書き戻したあとの本文（フロントがエディタへ流し込む）。
 #[tauri::command]
-pub fn history_restore(
+pub async fn history_restore(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
     version: String,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let note = guarded(&root, &path)?;
     let version = guarded(&root, &version)?;
     state.suppressor.mark(&note);
     let text = restore_version(&root, &note, &version)?;
     let vault = Vault::new(&root);
-    if let Err(error) =
-        IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &note))
-    {
-        eprintln!("索引の更新に失敗した: {error}");
-    }
+    super::index_one(&vault, &note);
     Ok(text)
 }
 
@@ -120,12 +116,13 @@ pub fn history_restore(
 /// `名前 (競合 YYYY-MM-DD 書き手).md` に保存し、その場所を返す（ADR-0052 決定 3）。
 /// 元のファイルは触らない（外部の版がそのまま残る）。
 #[tauri::command]
-pub fn conflict_copy(
+pub async fn conflict_copy(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
     text: String,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let note = guarded(&root, &path)?;
     // 平文の写しを作らない。施錠ノートの競合は「外部の変更を採用」か「自分の版を採用」で
     super::refuse_locked(&note, "両方残すことが")?;
@@ -139,11 +136,7 @@ pub fn conflict_copy(
         &note.to_string_lossy(),
         &copy.to_string_lossy(),
     );
-    if let Err(error) =
-        IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &copy))
-    {
-        eprintln!("索引の更新に失敗した: {error}");
-    }
+    super::index_one(&vault, &copy);
     Ok(copy.to_string_lossy().into_owned())
 }
 

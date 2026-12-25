@@ -59,11 +59,7 @@ pub async fn note_write(
     autosave::save_atomic(&path, &text)?;
     // 索引の後追い。失敗しても保存は成立している（次の sync が取り直す）
     let vault = Vault::new(&root);
-    if let Err(error) =
-        IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &path))
-    {
-        eprintln!("索引の更新に失敗した: {error}");
-    }
+    index_one(&vault, &path);
     // 版の履歴（ADR-0023）。60 分間引き。失敗しても保存は成立している
     if let Err(error) = history::keep(
         &history_root(&root),
@@ -90,11 +86,12 @@ pub async fn note_list(root: String) -> CmdResult<Vec<crate::index_db::NoteMeta>
 
 /// ノートを複製する（一覧の右クリック）。作った先を返す。
 #[tauri::command]
-pub fn note_duplicate(
+pub async fn note_duplicate(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let path = guarded(&root, &path)?;
     let vault = Vault::new(&root);
     let copy = vault.duplicate(&path)?;
@@ -149,12 +146,13 @@ pub async fn note_search(root: String, query: String) -> CmdResult<SearchOutcome
 
 /// 新しいノートを作る。`folder` を渡すとその中に作る（省略で直下）。
 #[tauri::command]
-pub fn note_create(
+pub async fn note_create(
     state: tauri::State<'_, WatchState>,
     root: String,
     title: String,
     folder: Option<String>,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let vault = Vault::new(&root);
     let path = vault.create_in(folder.as_deref().unwrap_or(""), &title)?;
     adopt(&vault, &state.suppressor, &path);
@@ -173,12 +171,13 @@ pub fn template_list(root: String) -> CmdResult<Vec<String>> {
 
 /// 雛形から新しいノートを作る（E-4）。題名が空なら雛形の名前を使う。
 #[tauri::command]
-pub fn note_create_from_template(
+pub async fn note_create_from_template(
     state: tauri::State<'_, WatchState>,
     root: String,
     template: String,
     title: String,
 ) -> CmdResult<NewNote> {
+    let _turn = super::take_turn();
     let vault = Vault::new(&root);
     let made = vault.create_from_template(Path::new(&template), &title, &chrono::Local::now())?;
     adopt(&vault, &state.suppressor, &made.path);
@@ -187,11 +186,12 @@ pub fn note_create_from_template(
 
 /// 今日のノート（E-4）。無ければ日次の雛形から作る。
 #[tauri::command]
-pub fn note_daily(
+pub async fn note_daily(
     state: tauri::State<'_, WatchState>,
     root: String,
     day: Option<String>,
 ) -> CmdResult<NewNote> {
+    let _turn = super::take_turn();
     let vault = Vault::new(&root);
     // 日付を渡さなければ今日（`Cmd+T`）。渡すときは `YYYY-MM-DD`（7-5）
     let when = match day {
@@ -264,12 +264,13 @@ pub fn link_map(root: String) -> CmdResult<Vec<(String, String, String)>> {
 
 /// ノートをフォルダへ移す（ADR-0024）。移した先の絶対パスを返す。
 #[tauri::command]
-pub fn note_move(
+pub async fn note_move(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
     folder: String,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let path = guarded(&root, &path)?;
     let vault = Vault::new(&root);
     state.suppressor.mark(&path);
@@ -362,26 +363,24 @@ fn rename_and_relink(
 /// 今日のノートの末尾に追記（どこからでも書き取り = ADR-0057 / 12-6）。
 /// 書き取りの窓から呼ぶ。監視の抑制はしない（主窓が読み直す）
 #[tauri::command]
-pub fn note_append_daily(root: String, text: String) -> CmdResult<String> {
+pub async fn note_append_daily(root: String, text: String) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let vault = Vault::new(&root);
     let path = vault.append_to_daily(&chrono::Local::now(), &text)?;
-    if let Err(error) =
-        IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &path))
-    {
-        eprintln!("索引の更新に失敗した: {error}");
-    }
+    index_one(&vault, &path);
     Ok(path.to_string_lossy().into_owned())
 }
 
 /// ピン留めを付け外しする（spec §7.3）。front matter の `pinned: true` に
 /// 永続化し、書き換え後の本文を返す（開いているエディタが差し替えるため）。
 #[tauri::command]
-pub fn note_pin(
+pub async fn note_pin(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
     pinned: bool,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let path = guarded(&root, &path)?;
     let text = crate::vault::read_note(&path)?;
     let updated = crate::front_matter::with_pinned(&text, pinned);
@@ -389,11 +388,7 @@ pub fn note_pin(
         let vault = Vault::new(&root);
         state.suppressor.mark(&path);
         vault.write_with_version(&path, &text, &updated)?;
-        if let Err(error) =
-            IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &path))
-        {
-            eprintln!("索引の更新に失敗した: {error}");
-        }
+        index_one(&vault, &path);
     }
     Ok(updated)
 }

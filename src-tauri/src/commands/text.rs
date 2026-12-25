@@ -25,13 +25,14 @@ pub fn task_list(root: String) -> CmdResult<Vec<crate::index_db::TaskRow>> {
 /// やることを完了にする（開いていないノート用。開いているノートはエディタで
 /// 書く）。本文の編集なので、書いたノートは監視から抑制して索引を更新する
 #[tauri::command]
-pub fn task_complete(
+pub async fn task_complete(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
     line: usize,
     text: String,
 ) -> CmdResult<()> {
+    let _turn = super::take_turn();
     let note = guarded(&root, &path)?;
     let current = crate::vault::read_note(&note)?;
     // 一覧の行番号は索引の写し。文も突き合わせ、ずれていれば触らない。
@@ -48,11 +49,7 @@ pub fn task_complete(
     let vault = Vault::new(&root);
     state.suppressor.mark(&note);
     vault.write_with_version(&note, &current, &rewritten)?;
-    if let Err(error) =
-        IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &note))
-    {
-        eprintln!("索引の更新に失敗した: {error}");
-    }
+    super::index_one(&vault, &note);
     Ok(())
 }
 

@@ -428,26 +428,30 @@ function App() {
   async function showLinkGraph(depth: number) {
     if (!vaultRoot || !currentPath) return;
     setStatus("リンクの図を組んでいます…");
-    const links = (await linkMap(vaultRoot)).map(([from, to, relation]) => ({
-      from,
-      to,
-      relation,
-    }));
-    const known = useAppStore
-      .getState()
-      .notes.map((entry) => noteStem(entry.path));
-    const start = noteStem(currentPath);
-    const built = buildGraph(start, links, { depth, known });
-    const svg = await renderMermaid(
-      graphToMermaid(built, [start]),
-      diagramTheme,
-    );
-    if (!svg) {
-      setStatus("図を組めませんでした");
-      return;
+    try {
+      const links = (await linkMap(vaultRoot)).map(([from, to, relation]) => ({
+        from,
+        to,
+        relation,
+      }));
+      const known = useAppStore
+        .getState()
+        .notes.map((entry) => noteStem(entry.path));
+      const start = noteStem(currentPath);
+      const built = buildGraph(start, links, { depth, known });
+      const svg = await renderMermaid(
+        graphToMermaid(built, [start]),
+        diagramTheme,
+      );
+      if (!svg) {
+        setStatus("図を組めませんでした");
+        return;
+      }
+      setDialog({ kind: "graph", svg, dropped: built.dropped, depth });
+      setStatus("");
+    } catch (error) {
+      setStatus(failureText("リンクの図を表示", error));
     }
-    setDialog({ kind: "graph", svg, dropped: built.dropped, depth });
-    setStatus("");
   }
 
   /// 選んだところを別のノートに切り出し、元の場所に `[[題名]]` を残す

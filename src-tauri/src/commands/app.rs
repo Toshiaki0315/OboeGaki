@@ -206,7 +206,11 @@ pub fn mcp_config(root: String) -> CmdResult<String> {
 
 /// MCP の手引きのノートを置く（10-6 の続き。ヘルプメニューから）
 #[tauri::command]
-pub fn mcp_manual_place(state: tauri::State<'_, WatchState>, root: String) -> CmdResult<String> {
+pub async fn mcp_manual_place(
+    state: tauri::State<'_, WatchState>,
+    root: String,
+) -> CmdResult<String> {
+    let _turn = super::take_turn();
     place(
         &Vault::new(&root),
         &state.suppressor,
@@ -216,7 +220,8 @@ pub fn mcp_manual_place(state: tauri::State<'_, WatchState>, root: String) -> Cm
 
 /// 使い方のノートを今の内容で置き直す（ヘルプメニュー）。
 #[tauri::command]
-pub fn manual_place(state: tauri::State<'_, WatchState>, root: String) -> CmdResult<String> {
+pub async fn manual_place(state: tauri::State<'_, WatchState>, root: String) -> CmdResult<String> {
+    let _turn = super::take_turn();
     place(&Vault::new(&root), &state.suppressor, Vault::place_manual)
 }
 

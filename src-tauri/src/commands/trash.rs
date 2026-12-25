@@ -7,11 +7,12 @@ use crate::vault::Vault;
 use std::path::Path;
 
 #[tauri::command]
-pub fn note_trash(
+pub async fn note_trash(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let path = guarded(&root, &path)?;
     state.suppressor.mark(&path);
     let vault = Vault::new(&root);
@@ -71,11 +72,12 @@ pub fn trash_empty(root: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn note_restore(
+pub async fn note_restore(
     state: tauri::State<'_, WatchState>,
     root: String,
     path: String,
 ) -> CmdResult<String> {
+    let _turn = super::take_turn();
     let path = guarded(&root, &path)?;
     state.suppressor.mark(&path);
     let vault = Vault::new(&root);
@@ -89,10 +91,6 @@ pub fn note_restore(
         &restored.to_string_lossy(),
     );
     state.suppressor.mark(&restored);
-    if let Err(error) =
-        IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &restored))
-    {
-        eprintln!("索引の更新に失敗した: {error}");
-    }
+    super::index_one(&vault, &restored);
     Ok(restored.to_string_lossy().into_owned())
 }

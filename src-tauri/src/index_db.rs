@@ -17,9 +17,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::vault::Vault;
 
@@ -108,19 +108,10 @@ pub struct SearchHit {
 
 /// 本文の頭 200 文字（front matter と先頭の H1 を除く）。
 fn note_preview(text: &str) -> String {
-    let mut lines = text.lines().peekable();
-    // front matter: 先頭が `---` 行なら、次の `---` 行まで読み飛ばす
-    if lines.peek().map(|l| l.trim_end()) == Some("---") {
-        lines.next();
-        for line in lines.by_ref() {
-            if line.trim_end() == "---" {
-                break;
-            }
-        }
-    }
     let mut body: Vec<&str> = Vec::new();
     let mut h1_skipped = false;
-    for line in lines {
+    // 閉じの無い `---` はただの線（34-18）。範囲は front_matter が決める
+    for line in crate::front_matter::body(text).lines() {
         if body.is_empty() {
             if line.trim().is_empty() {
                 continue;
@@ -191,80 +182,226 @@ fn mtime_ns(meta: &fs::Metadata) -> i64 {
     meta.mtime() * 1_000_000_000 + meta.mtime_nsec()
 }
 
-/// 1 ファイルを索引に入れる（sync と upsert の共通部）。
-/// 読めないファイルは黙って飛ばす。
-fn index_one(tx: &rusqlite::Transaction, root: &Path, absolute: &Path) -> rusqlite::Result<()> {
-    // キーは NFC（vault::nfc_under の説明）。監視イベントは NFD で来ることがある
-    let relative = relative_key(root, absolute)?;
-    // **本文は decode_text で読む**（7-6）。UTF-8 でない `.md`（ポメラや
-    // Windows で書いたもの）が索引から漏れると、一覧にも検索にも出ない
-    let (Ok(meta), Ok(bytes)) = (fs::metadata(absolute), fs::read(absolute)) else {
-        return Ok(());
-    };
-    // 施錠ノート（13-2 / ADR-0062）は**中身を読まない**。題（ファイル名）だけを入れ、
-    // 本文・プレビュー・タグ・やること・リンクは空。どの呼び手（同期・監視・保存）から
-    // 来てもここで止まる
-    let locked = crate::vault::is_locked_note(absolute);
-    let text = if locked {
-        String::new()
-    } else {
-        crate::vault::decode_text(&bytes)
-    };
-    let title = crate::vault::note_stem(absolute);
-    let preview = note_preview(&text);
-    let pinned = crate::front_matter::pinned(&text);
-    // 題名の突き合わせ鍵。macOS のファイル名は NFD で来ることがあり、
-    // 生の title と NFC 正規化済みの links.target を直接比べると
-    // 繋がらない（レビュー 2026-09-04）。表示は title、結合は title_key
-    let title_key = crate::wikilink::normalize(&title);
-    tx.execute(
-        "INSERT INTO notes(path, title, preview, mtime_ns, size_bytes, pinned, title_key)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(path) DO UPDATE
-         SET title = ?2, preview = ?3, mtime_ns = ?4, size_bytes = ?5, pinned = ?6,
-             title_key = ?7",
-        rusqlite::params![
+/// 1 つのトランザクションで書くノートの数（34-10）。書いている間はほかの接続
+/// （ノートの作成・保存）が待つので、作り直しも細かく区切る
+const SYNC_BATCH: usize = 50;
+
+/// 更新時刻と大きさ。これが同じなら中身も同じとみなす
+type Stamp = (i64, i64);
+
+fn stamp_of(absolute: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(absolute).ok()?;
+    Some((mtime_ns(&meta), meta.len() as i64))
+}
+
+/// 索引に入れる 1 ノート分。**読んで解くのは鍵の外、書くだけを鍵の中で**行うために
+/// 分けてある（34-10）
+struct Entry {
+    /// キーは NFC（vault::nfc_under の説明）。監視イベントは NFD で来ることがある
+    relative: String,
+    title: String,
+    preview: String,
+    stamp: Stamp,
+    pinned: bool,
+    text: String,
+    tags: Vec<String>,
+    tasks: Vec<crate::tasks::TaskItem>,
+    /// 指しているノート（行き先・続柄・その行）
+    links: Vec<(String, String, String)>,
+}
+
+impl Entry {
+    /// ファイルを読んで解く。読めないファイルは None（1 つのせいで全体を止めない）。
+    fn read(root: &Path, absolute: &Path) -> rusqlite::Result<Option<Self>> {
+        let relative = relative_key(root, absolute)?;
+        // 更新時刻を**先に**取る。読んでいる間に変わったら、書く前の見直しで気づける
+        let Some(stamp) = stamp_of(absolute) else {
+            return Ok(None);
+        };
+        // **本文は decode_text で読む**（7-6）。UTF-8 でない `.md`（ポメラや
+        // Windows で書いたもの）が索引から漏れると、一覧にも検索にも出ない
+        let Ok(bytes) = fs::read(absolute) else {
+            return Ok(None);
+        };
+        // 施錠ノート（13-2 / ADR-0062）は**中身を読まない**。題（ファイル名）だけを入れ、
+        // 本文・プレビュー・タグ・やること・リンクは空。どの呼び手（同期・監視・保存）から
+        // 来てもここで止まる
+        let text = if crate::vault::is_locked_note(absolute) {
+            String::new()
+        } else {
+            crate::vault::decode_text(&bytes)
+        };
+        Ok(Some(Self {
             relative,
-            title,
-            preview,
-            mtime_ns(&meta),
-            meta.len() as i64,
-            pinned,
-            title_key
-        ],
+            title: crate::vault::note_stem(absolute),
+            preview: note_preview(&text),
+            stamp,
+            pinned: crate::front_matter::pinned(&text),
+            tags: crate::tags::extract_tags(&text),
+            tasks: crate::tasks::extract_tasks(&text),
+            // **行き先の有無は問わない** — まだ無いノートへのリンクも、作られた瞬間に
+            // 繋がるべきもの（E-6 / ADR-0011）
+            links: crate::wikilink::relations(&text)
+                .into_iter()
+                .map(|(target, relation)| {
+                    let context = crate::wikilink::context_line(&text, &target);
+                    (target, relation, context)
+                })
+                .collect(),
+            text,
+        }))
+    }
+
+    fn write(&self, tx: &rusqlite::Transaction) -> rusqlite::Result<()> {
+        let relative = &self.relative;
+        // 題名の突き合わせ鍵。macOS のファイル名は NFD で来ることがあり、
+        // 生の title と NFC 正規化済みの links.target を直接比べると
+        // 繋がらない（レビュー 2026-09-04）。表示は title、結合は title_key
+        let title_key = crate::wikilink::normalize(&self.title);
+        tx.execute(
+            "INSERT INTO notes(path, title, preview, mtime_ns, size_bytes, pinned, title_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(path) DO UPDATE
+             SET title = ?2, preview = ?3, mtime_ns = ?4, size_bytes = ?5, pinned = ?6,
+                 title_key = ?7",
+            rusqlite::params![
+                relative,
+                self.title,
+                self.preview,
+                self.stamp.0,
+                self.stamp.1,
+                self.pinned,
+                title_key
+            ],
+        )?;
+        tx.execute("DELETE FROM notes_fts WHERE path = ?1", [relative])?;
+        tx.execute(
+            "INSERT INTO notes_fts(title, path, body) VALUES (?1, ?2, ?3)",
+            rusqlite::params![self.title, relative, self.text],
+        )?;
+        tx.execute("DELETE FROM tags WHERE path = ?1", [relative])?;
+        for tag in &self.tags {
+            tx.execute(
+                "INSERT OR IGNORE INTO tags(path, tag) VALUES (?1, ?2)",
+                rusqlite::params![relative, tag],
+            )?;
+        }
+        // やること（ADR-0056）。完了も載せる（一覧に出すのは未完了だけ）
+        tx.execute("DELETE FROM tasks WHERE path = ?1", [relative])?;
+        for task in &self.tasks {
+            tx.execute(
+                "INSERT OR REPLACE INTO tasks(path, line, text, done, due)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![relative, task.line as i64, task.text, task.done, task.due],
+            )?;
+        }
+        tx.execute("DELETE FROM links WHERE path = ?1", [relative])?;
+        for (target, relation, context) in &self.links {
+            tx.execute(
+                "INSERT OR IGNORE INTO links(path, target, context, relation)
+                 VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![relative, target, context, relation],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// 読んでおいたノートを書く。読んでから鍵を取るまでに変わっていたら読み直す —
+/// ほかの接続が入れた新しい中身を、古い中身で上書きしない。消えていれば何もしない
+fn write_latest(
+    tx: &rusqlite::Transaction,
+    root: &Path,
+    absolute: &Path,
+    entry: &Entry,
+) -> rusqlite::Result<()> {
+    if stamp_of(absolute) == Some(entry.stamp) {
+        return entry.write(tx);
+    }
+    match Entry::read(root, absolute)? {
+        Some(latest) => latest.write(tx),
+        None => Ok(()),
+    }
+}
+
+/// 索引の表。無ければ作る
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS notes (
+    path       TEXT PRIMARY KEY,
+    title      TEXT NOT NULL,
+    preview    TEXT NOT NULL,
+    mtime_ns   INTEGER NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    pinned     INTEGER NOT NULL DEFAULT 0,
+    title_key  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_notes_title_key ON notes(title_key);
+CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+    title,
+    path,
+    body,
+    tokenize = 'trigram'
+);
+CREATE TABLE IF NOT EXISTS tags (
+    path TEXT NOT NULL,
+    tag  TEXT NOT NULL,
+    PRIMARY KEY (path, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_tags_tag ON tags(tag);
+CREATE TABLE IF NOT EXISTS links (
+    path     TEXT NOT NULL,
+    target   TEXT NOT NULL,
+    context  TEXT NOT NULL,
+    -- 続柄（M-3）。**同じ相手を別の続柄で指せる**ので主キーに入れる
+    relation TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (path, target, relation)
+);
+CREATE INDEX IF NOT EXISTS idx_links_target ON links(target COLLATE NOCASE);
+-- やること（ADR-0056）。行番号は 0 始まり、due は YYYY-MM-DD か NULL
+CREATE TABLE IF NOT EXISTS tasks (
+    path TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    done INTEGER NOT NULL,
+    due  TEXT,
+    PRIMARY KEY (path, line)
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_open ON tasks(done, due);";
+
+/// 索引の版と形が、この版のものか
+fn is_current(conn: &Connection) -> rusqlite::Result<bool> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    // **世代番号だけを信じない。** 起動時は複数の接続（背景同期・一覧・
+    // watcher）が同時にここを通り、非トランザクションだった移行が交錯して
+    // 「user_version は新しいのに notes は旧形」が焼き付いたことがある
+    //（実機 2026-09-04。IF NOT EXISTS が旧テーブルを残すため、以後の
+    // open が全部失敗して vault が開けなくなった）。形も見る
+    let columns: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name = 'title_key'",
+        [],
+        |row| row.get(0),
     )?;
-    tx.execute("DELETE FROM notes_fts WHERE path = ?1", [&relative])?;
-    tx.execute(
-        "INSERT INTO notes_fts(title, path, body) VALUES (?1, ?2, ?3)",
-        rusqlite::params![title, relative, text],
-    )?;
-    tx.execute("DELETE FROM tags WHERE path = ?1", [&relative])?;
-    for tag in crate::tags::extract_tags(&text) {
-        tx.execute(
-            "INSERT OR IGNORE INTO tags(path, tag) VALUES (?1, ?2)",
-            rusqlite::params![relative, tag],
-        )?;
+    Ok(version == SCHEMA_VERSION && columns == 1)
+}
+
+/// 古い形式の索引を捨てて作り直す（索引は捨ててよいキャッシュ。T7）。
+///
+/// **鍵を取ってから、もう一度確かめる**（34-19）。起動時は複数の接続が同時に
+/// 「古い」と見る。待っている間に先の 1 本が作り直して埋めていたら、落とすのは
+/// 埋まったばかりの表になる。表を作るところまで同じトランザクションで行う
+fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !is_current(&tx)? {
+        tx.execute_batch(&format!(
+            "DROP TABLE IF EXISTS notes;
+             DROP TABLE IF EXISTS notes_fts;
+             DROP TABLE IF EXISTS tags;
+             DROP TABLE IF EXISTS links;
+             DROP TABLE IF EXISTS tasks;
+             PRAGMA user_version = {SCHEMA_VERSION};"
+        ))?;
+        tx.execute_batch(SCHEMA)?;
     }
-    // やること（ADR-0056）。完了も載せる（一覧に出すのは未完了だけ）
-    tx.execute("DELETE FROM tasks WHERE path = ?1", [&relative])?;
-    for task in crate::tasks::extract_tasks(&text) {
-        tx.execute(
-            "INSERT OR REPLACE INTO tasks(path, line, text, done, due) VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![relative, task.line as i64, task.text, task.done, task.due],
-        )?;
-    }
-    // 指しているノート（E-6）。**行き先の有無は問わない** — まだ無いノートへの
-    // リンクも、作られた瞬間に繋がるべきもの（ADR-0011）
-    tx.execute("DELETE FROM links WHERE path = ?1", [&relative])?;
-    for (target, relation) in crate::wikilink::relations(&text) {
-        let context = crate::wikilink::context_line(&text, &target);
-        tx.execute(
-            "INSERT OR IGNORE INTO links(path, target, context, relation)
-             VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![relative, target, context, relation],
-        )?;
-    }
-    Ok(())
+    tx.commit()
 }
 
 /// やること一覧の 1 行（ADR-0056）
@@ -288,83 +425,15 @@ impl IndexDb {
     pub fn open(local_dir: &Path) -> rusqlite::Result<Self> {
         // App Support の下の置き場は、初めて開く保管フォルダではまだ無い
         let _ = std::fs::create_dir_all(local_dir);
-        let conn = Connection::open(local_dir.join(INDEX_FILE))?;
+        let mut conn = Connection::open(local_dir.join(INDEX_FILE))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // 背景同期と watcher の更新が同時に走っても SQLITE_BUSY で落とさない
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        // **世代番号だけを信じない。** 起動時は複数の接続（背景同期・一覧・
-        // watcher）が同時にここを通り、非トランザクションだった移行が交錯して
-        // 「user_version は新しいのに notes は旧形」が焼き付いたことがある
-        //（実機 2026-09-04。IF NOT EXISTS が旧テーブルを残すため、以後の
-        // open が全部失敗して vault が開けなくなった）。形も見て、合わなければ
-        // 作り直す — 索引は捨ててよいキャッシュ（T7）
-        let shape_ok: bool = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('notes') WHERE name = 'title_key'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .map(|n| n == 1)
-            .unwrap_or(false);
-        if version != SCHEMA_VERSION || !shape_ok {
-            // 移行は 1 かたまりで（BEGIN IMMEDIATE = 書き手を 1 本に）。
-            // 途中で他の接続が割り込むと半端な形が残る
-            conn.execute_batch(&format!(
-                "BEGIN IMMEDIATE;
-                 DROP TABLE IF EXISTS notes;
-                 DROP TABLE IF EXISTS notes_fts;
-                 DROP TABLE IF EXISTS tags;
-                 DROP TABLE IF EXISTS links;
-                 DROP TABLE IF EXISTS tasks;
-                 PRAGMA user_version = {SCHEMA_VERSION};
-                 COMMIT;"
-            ))?;
+        if !is_current(&conn)? {
+            migrate(&mut conn)?;
         }
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS notes (
-                path       TEXT PRIMARY KEY,
-                title      TEXT NOT NULL,
-                preview    TEXT NOT NULL,
-                mtime_ns   INTEGER NOT NULL,
-                size_bytes INTEGER NOT NULL,
-                pinned     INTEGER NOT NULL DEFAULT 0,
-                title_key  TEXT NOT NULL DEFAULT ''
-            );
-            CREATE INDEX IF NOT EXISTS idx_notes_title_key ON notes(title_key);
-            CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
-                title,
-                path,
-                body,
-                tokenize = 'trigram'
-            );
-            CREATE TABLE IF NOT EXISTS tags (
-                path TEXT NOT NULL,
-                tag  TEXT NOT NULL,
-                PRIMARY KEY (path, tag)
-            );
-            CREATE INDEX IF NOT EXISTS idx_tags_tag ON tags(tag);
-            CREATE TABLE IF NOT EXISTS links (
-                path     TEXT NOT NULL,
-                target   TEXT NOT NULL,
-                context  TEXT NOT NULL,
-                -- 続柄（M-3）。**同じ相手を別の続柄で指せる**ので主キーに入れる
-                relation TEXT NOT NULL DEFAULT '',
-                PRIMARY KEY (path, target, relation)
-            );
-            CREATE INDEX IF NOT EXISTS idx_links_target ON links(target COLLATE NOCASE);
-            -- やること（ADR-0056）。行番号は 0 始まり、due は YYYY-MM-DD か NULL
-            CREATE TABLE IF NOT EXISTS tasks (
-                path TEXT NOT NULL,
-                line INTEGER NOT NULL,
-                text TEXT NOT NULL,
-                done INTEGER NOT NULL,
-                due  TEXT,
-                PRIMARY KEY (path, line)
-            );
-            CREATE INDEX IF NOT EXISTS idx_tasks_open ON tasks(done, due);",
-        )?;
+        conn.execute_batch(SCHEMA)?;
         Ok(Self { conn })
     }
 
@@ -375,8 +444,18 @@ impl IndexDb {
     /// 「壊れている」を分ける**ため — 手で同期した人には、変わらなかった
     /// ことをはっきり言わないと失敗と区別が付かない。
     pub fn sync(&mut self, vault: &Vault) -> rusqlite::Result<SyncResult> {
+        self.sync_with(vault, || {})
+    }
+
+    /// `sync` の本体。`before_write` は鍵を取る直前に呼ぶ（テストが、ほかの接続の
+    /// 割り込みをそこに挟む）
+    fn sync_with(
+        &mut self,
+        vault: &Vault,
+        mut before_write: impl FnMut(),
+    ) -> rusqlite::Result<SyncResult> {
         let root = vault.root().to_path_buf();
-        let mut existing: HashMap<String, (i64, i64)> = HashMap::new();
+        let mut existing: HashMap<String, Stamp> = HashMap::new();
         {
             let mut statement = self
                 .conn
@@ -389,37 +468,76 @@ impl IndexDb {
                 existing.insert(path, (mtime, size));
             }
         }
-        let tx = self.conn.transaction()?;
         let mut seen: HashSet<String> = HashSet::new();
+        let mut changed: Vec<PathBuf> = Vec::new();
         let mut result = SyncResult::default();
-        // 施錠ノートも一覧に載せる（題だけ。index_one が中身を読まない）
+        // 施錠ノートも一覧に載せる（題だけ。Entry::read が中身を読まない）
         for absolute in vault.scan().into_iter().chain(vault.scan_locked()) {
             let Ok(relative) = absolute.strip_prefix(&root) else {
                 continue;
             };
             let relative = key_of(relative);
-            let Ok(meta) = fs::metadata(&absolute) else {
+            let Some(stamp) = stamp_of(&absolute) else {
                 continue;
             };
-            let mtime = mtime_ns(&meta);
-            let size = meta.len() as i64;
-            seen.insert(relative.clone());
-            if existing.get(&relative) == Some(&(mtime, size)) {
-                continue; // 変わっていない
+            match existing.get(&relative) {
+                Some(known) if *known == stamp => {} // 変わっていない
+                known => {
+                    if known.is_some() {
+                        result.updated += 1;
+                    } else {
+                        result.added += 1;
+                    }
+                    changed.push(absolute);
+                }
             }
-            if existing.contains_key(&relative) {
-                result.updated += 1;
-            } else {
-                result.added += 1;
+            seen.insert(relative);
+        }
+        for chunk in changed.chunks(SYNC_BATCH) {
+            let mut entries = Vec::with_capacity(chunk.len());
+            for absolute in chunk {
+                if let Some(entry) = Entry::read(&root, absolute)? {
+                    entries.push((absolute, entry));
+                }
             }
-            index_one(&tx, &root, &absolute)?;
+            before_write();
+            let tx = self.write_transaction()?;
+            for (absolute, entry) in &entries {
+                write_latest(&tx, &root, absolute, entry)?;
+            }
+            tx.commit()?;
         }
-        for gone in existing.keys().filter(|path| !seen.contains(*path)) {
-            result.removed += 1;
-            purge_rows(&tx, gone)?;
+        let gone: Vec<(&String, &Stamp)> = existing
+            .iter()
+            .filter(|(path, _)| !seen.contains(*path))
+            .collect();
+        result.removed = gone.len();
+        for chunk in gone.chunks(SYNC_BATCH) {
+            before_write();
+            let tx = self.write_transaction()?;
+            for (path, stamp) in chunk {
+                // 走査のあとでほかの接続が入れ直していたら（ゴミ箱から戻したなど）残す
+                let now: Option<Stamp> = tx
+                    .query_row(
+                        "SELECT mtime_ns, size_bytes FROM notes WHERE path = ?1",
+                        [path],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                if now == Some(**stamp) {
+                    purge_rows(&tx, path)?;
+                }
+            }
+            tx.commit()?;
         }
-        tx.commit()?;
         Ok(result)
+    }
+
+    /// 書くためのトランザクション。**初めから書き手の鍵を取る** — 読んでから書く形だと、
+    /// 途中で鍵を取り直すときに待たずに失敗することがある
+    fn write_transaction(&mut self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        self.conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
     }
 
     /// 索引を捨てて全部読み直す（M-6「索引を作り直す」）。
@@ -706,9 +824,12 @@ impl IndexDb {
     /// 1 ファイルだけ索引を更新する（自動保存の後追い用）。
     /// 全体の整合は vault_open 時の sync が取り直すので、ここは速さ優先。
     pub fn upsert(&mut self, vault: &Vault, absolute: &Path) -> rusqlite::Result<()> {
-        let root = vault.root().to_path_buf();
-        let tx = self.conn.transaction()?;
-        index_one(&tx, &root, absolute)?;
+        let root = vault.root();
+        let Some(entry) = Entry::read(root, absolute)? else {
+            return Ok(());
+        };
+        let tx = self.write_transaction()?;
+        write_latest(&tx, root, absolute, &entry)?;
         tx.commit()
     }
 
@@ -958,6 +1079,78 @@ mod tests {
     fn test_preview_front_matterと先頭のh1を除いた頭を返す() {
         let text = "---\ntags: [a]\n---\n# 題名\n\n本文の一行目。\n二行目。\n";
         assert_eq!(note_preview(text), "本文の一行目。 二行目。");
+    }
+
+    /// 閉じの無い `---` はただの線。最後まで front matter と見て空にしていた（34-18）
+    #[test]
+    fn test_preview_線で始まるだけの本文も出す() {
+        assert_eq!(note_preview("---\n\n本文。\n"), "--- 本文。");
+    }
+
+    /// 書いている間は 1 本しか書けない。全部を 1 つのトランザクションにすると、その間に
+    /// ノートを作る・保存する側が待たされ、5 秒を超えると索引から漏れた（34-10）
+    #[test]
+    fn test_sync_作り直しの合間に_ほかの接続が書ける() {
+        let (root, vault) = temp_vault();
+        for index in 0..(SYNC_BATCH * 2 + 1) {
+            fs::write(root.path().join(format!("n{index}.md")), "本文\n").unwrap();
+        }
+        let mut other = IndexDb::open(&vault.local_dir()).unwrap();
+        other.conn.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let made = root.path().join("作った.md");
+        fs::write(&made, "本文\n").unwrap();
+        let mut db = IndexDb::open(&vault.local_dir()).unwrap();
+        let mut turns = 0;
+        db.sync_with(&vault, || {
+            turns += 1;
+            other.upsert(&vault, &made).unwrap();
+        })
+        .unwrap();
+        assert!(turns >= 3, "{turns}");
+        assert_eq!(db.list_notes().unwrap().len(), SYNC_BATCH * 2 + 2);
+    }
+
+    /// 読んでから書くまでに変わったノートは、読み直してから書く。消えていれば入れない
+    #[test]
+    fn test_sync_読んだあとに変わったノートは_新しい中身で入る() {
+        let (root, vault) = vault_with(&[("a.md", "古い本文\n"), ("b.md", "消える\n")]);
+        let mut db = IndexDb::open(&vault.local_dir()).unwrap();
+        let folder = root.path().to_path_buf();
+        db.sync_with(&vault, || {
+            fs::write(folder.join("a.md"), "新しくなった本文\n").unwrap();
+            let _ = fs::remove_file(folder.join("b.md"));
+        })
+        .unwrap();
+        let notes = db.list_notes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].preview, "新しくなった本文");
+    }
+
+    /// 走査で見えなかったノートでも、外す前に別の接続が入れ直していれば残す
+    #[test]
+    fn test_sync_走査のあとに戻ったノートは_索引から外さない() {
+        let (root, vault) = vault_with(&[("a.md", "本文\n")]);
+        let mut db = synced(&vault);
+        let path = root.path().join("a.md");
+        fs::remove_file(&path).unwrap();
+        let mut other = IndexDb::open(&vault.local_dir()).unwrap();
+        db.sync_with(&vault, || {
+            fs::write(&path, "戻した本文\n").unwrap();
+            other.upsert(&vault, &path).unwrap();
+        })
+        .unwrap();
+        assert_eq!(db.list_notes().unwrap().len(), 1);
+    }
+
+    /// 形式の古い索引を同時に開くと、後の 1 本が、先の 1 本の埋めた表を落とした（34-19）
+    #[test]
+    fn test_open_ほかの接続が作り直したあとの索引は_落とさない() {
+        let (_root, vault) = vault_with(&[("a.md", "本文\n")]);
+        let db = synced(&vault);
+        // 「古い」と見てから鍵を取るまでに、ほかの接続が作り直して埋めた状況
+        let mut late = Connection::open(vault.local_dir().join(INDEX_FILE)).unwrap();
+        migrate(&mut late).unwrap();
+        assert_eq!(db.list_notes().unwrap().len(), 1);
     }
 
     #[test]

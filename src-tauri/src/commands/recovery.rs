@@ -76,11 +76,12 @@ pub fn recovery_pending(
 /// 元のファイルは上書きしない。書き出したら退避は捨てる（同じものを
 /// 次の起動でもう一度勧めない）。
 #[tauri::command]
-pub fn recovery_restore(
+pub async fn recovery_restore(
     app: tauri::AppHandle,
     state: tauri::State<'_, WatchState>,
     root: String,
 ) -> CmdResult<Vec<String>> {
+    let _turn = super::take_turn();
     let vault = Vault::new(&root);
     let dir = recovery_dir(&app, &root)?;
     let restored = restore_pending(&vault, &dir);
