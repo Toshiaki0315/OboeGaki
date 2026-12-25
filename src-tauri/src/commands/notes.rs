@@ -3,7 +3,7 @@
 
 use super::history::{history_key, history_root};
 use super::text::RenameOutcome;
-use super::{guarded, index_one, CmdError, CmdResult, WatchState};
+use super::{adopt, guarded, index_one, CmdError, CmdResult, WatchState};
 use crate::autosave;
 use crate::history;
 use crate::index_db::{IndexDb, SearchHit};
@@ -103,8 +103,7 @@ pub fn note_duplicate(
         &path.to_string_lossy(),
         &copy.to_string_lossy(),
     );
-    state.suppressor.mark(&copy);
-    index_one(&vault, &copy);
+    adopt(&vault, &state.suppressor, &copy);
     Ok(copy.to_string_lossy().into_owned())
 }
 
@@ -158,12 +157,7 @@ pub fn note_create(
 ) -> CmdResult<String> {
     let vault = Vault::new(&root);
     let path = vault.create_in(folder.as_deref().unwrap_or(""), &title)?;
-    state.suppressor.mark(&path);
-    if let Err(error) =
-        IndexDb::open(&vault.local_dir()).and_then(|mut db| db.upsert(&vault, &path))
-    {
-        eprintln!("索引の更新に失敗した: {error}");
-    }
+    adopt(&vault, &state.suppressor, &path);
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -187,8 +181,7 @@ pub fn note_create_from_template(
 ) -> CmdResult<NewNote> {
     let vault = Vault::new(&root);
     let made = vault.create_from_template(Path::new(&template), &title, &chrono::Local::now())?;
-    state.suppressor.mark(&made.path);
-    index_one(&vault, &made.path);
+    adopt(&vault, &state.suppressor, &made.path);
     Ok(made)
 }
 
@@ -206,8 +199,7 @@ pub fn note_daily(
         None => chrono::Local::now(),
     };
     let made = vault.daily_note(&when)?;
-    state.suppressor.mark(&made.path);
-    index_one(&vault, &made.path);
+    adopt(&vault, &state.suppressor, &made.path);
     Ok(made)
 }
 

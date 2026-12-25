@@ -2,7 +2,7 @@
 // Tauri commands の薄い層（T3）。分け方は commands/mod.rs を見る
 
 use super::history::history_root;
-use super::{index_one, CmdResult, FlagGuard, WatchState, DEFAULT_TRASH_DAYS, VAULT_BUSY};
+use super::{place, CmdResult, FlagGuard, WatchState, DEFAULT_TRASH_DAYS, VAULT_BUSY};
 use crate::history;
 use crate::index_db::IndexDb;
 use crate::vault::Vault;
@@ -207,20 +207,17 @@ pub fn mcp_config(root: String) -> CmdResult<String> {
 /// MCP の手引きのノートを置く（10-6 の続き。ヘルプメニューから）
 #[tauri::command]
 pub fn mcp_manual_place(state: tauri::State<'_, WatchState>, root: String) -> CmdResult<String> {
-    let vault = Vault::new(&root);
-    let placed = vault.place_mcp_manual()?;
-    state.suppressor.mark(&placed);
-    Ok(placed.to_string_lossy().into_owned())
+    place(
+        &Vault::new(&root),
+        &state.suppressor,
+        Vault::place_mcp_manual,
+    )
 }
 
 /// 使い方のノートを今の内容で置き直す（ヘルプメニュー）。
 #[tauri::command]
 pub fn manual_place(state: tauri::State<'_, WatchState>, root: String) -> CmdResult<String> {
-    let vault = Vault::new(&root);
-    let placed = vault.place_manual()?;
-    state.suppressor.mark(&placed);
-    index_one(&vault, &placed);
-    Ok(placed.to_string_lossy().into_owned())
+    place(&Vault::new(&root), &state.suppressor, Vault::place_manual)
 }
 
 /// ファイルと索引を手で合わせ直す（M-6）。始めたら true、走査中なら false。

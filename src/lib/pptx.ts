@@ -476,6 +476,7 @@ function placeBlocks(
               ...(run.italic ? { italic: true } : {}),
               ...(run.strike ? { strike: "sngStrike" as const } : {}),
               ...(run.code ? { fontFace: theme.mono } : {}),
+              ...(run.link ? { hyperlink: { url: run.link } } : {}),
               ...(run.color ? { color: run.color } : {}),
             },
           })),

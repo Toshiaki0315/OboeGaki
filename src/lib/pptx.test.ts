@@ -609,6 +609,25 @@ describe("表のセル（棚卸し 2026-09-17）", () => {
     );
   });
 
+  test("test_セルの中のリンクは押せる（34-4）", async () => {
+    const { zip, slide } = await open(
+      "## A\n\n| [見出し](https://example.com/head) |\n| --- |\n| 前 [**表示**](https://example.com/body) |\n| <https://example.com/auto> |\n",
+    );
+    const xml = await slide(1);
+    const rels =
+      (await zip.file("ppt/slides/_rels/slide1.xml.rels")?.async("string")) ??
+      "";
+    for (const name of ["head", "body", "auto"]) {
+      const id = new RegExp(
+        `<Relationship [^>]*Target="https://example.com/${name}"[^>]*>`,
+      )
+        .exec(rels)?.[0]
+        .match(/Id="([^"]+)"/)?.[1];
+      expect(id).toBeDefined();
+      expect(xml).toContain(`<a:hlinkClick r:id="${id}"`);
+    }
+  });
+
   test("test_セルの中の改行の印は改行になる（ADR-0028 / 33-4）", async () => {
     const xml = await allSlides(
       "# 題\n\n## A\n\n| h |\n| --- |\n| 一<br>**二**<BR/><br>三<br> |\n",

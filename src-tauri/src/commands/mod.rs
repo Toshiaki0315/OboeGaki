@@ -248,10 +248,47 @@ fn index_one(vault: &Vault, path: &Path) {
     }
 }
 
+/// 自分で置いたファイルを引き受ける。監視の通知を抑えた以上、**索引へ入れるのは
+/// 自分の仕事** — 片方だけだと、置いたノートが一覧にも検索にも出ない（34-3）
+fn adopt(vault: &Vault, suppressor: &Suppressor, path: &Path) {
+    suppressor.mark(path);
+    index_one(vault, path);
+}
+
+/// 同梱のノート（使い方・MCP の手引き）を置いて、場所を返す
+fn place(
+    vault: &Vault,
+    suppressor: &Suppressor,
+    put: impl FnOnce(&Vault) -> std::io::Result<std::path::PathBuf>,
+) -> CmdResult<String> {
+    let placed = put(vault)?;
+    adopt(vault, suppressor, &placed);
+    Ok(placed.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 #[allow(non_snake_case)]
 mod tests {
     use super::*;
+    use crate::test_support::temp_vault;
+
+    /// 監視を抑えるだけで索引へ入れないと、置いたノートが一覧にも検索にも出ない（34-3）
+    #[test]
+    fn test_place_同梱のノートは_どちらも置いた時点で一覧に載る() {
+        type Put = fn(&Vault) -> std::io::Result<std::path::PathBuf>;
+        for put in [Vault::place_manual as Put, Vault::place_mcp_manual as Put] {
+            let (_root, vault) = temp_vault();
+            let suppressor = Suppressor::default();
+            let placed = place(&vault, &suppressor, put).unwrap();
+            let listed = IndexDb::open(&vault.local_dir())
+                .unwrap()
+                .list_notes()
+                .unwrap();
+            assert_eq!(listed.len(), 1);
+            assert!(placed.ends_with(&listed[0].path));
+            assert!(suppressor.is_suppressed(Path::new(&placed)));
+        }
+    }
 
     #[test]
     fn test_refuse_locked_は施錠ノートだけを断る() {
