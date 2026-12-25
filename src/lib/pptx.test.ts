@@ -16,6 +16,7 @@ import { codeKey } from "./export-html";
 import { diagramsAsImages, MERMAID_IMAGE_PREFIX, splitDeck } from "./slides";
 import { DEFAULT_SLIDE_THEME, readSlideTheme } from "./slide-theme";
 import { slideMetrics } from "./slide-grid";
+import { buildDeck } from "./slide-split";
 import { DEFAULT_PPTX_SETTINGS, type PptxSettings } from "./pptx-settings";
 
 async function open(markdown: string) {
@@ -681,5 +682,40 @@ describe("表の列の揃え（31-9）", () => {
     );
     const row = ["l", "ctr", "r", null];
     expect(cells).toEqual([...row, ...row]);
+  });
+});
+
+describe("番号付きリスト（32-9）", () => {
+  const numbers = (xml: string) =>
+    Array.from(
+      xml.matchAll(/<a:buAutoNum type="arabicPeriod" startAt="(\d+)"/g),
+      ([, start]) => Number(start),
+    );
+
+  test("test_番号の印になる_途中の段が入っても同じ並びのまま", async () => {
+    const { slide } = await open(
+      "## A\n\n1. 一\n    - 点\n2. 二\n\n段落\n\n5. 五\n6. 六\n\n- 点\n",
+    );
+    const xml = await slide(1);
+    // 同じ並びは同じ始まり（PowerPoint が数える。あとから足しても番号がずれない）
+    expect(numbers(xml)).toEqual([1, 1, 5, 5]);
+    expect(xml.match(/<a:buChar/g)).toHaveLength(2);
+  });
+
+  test("test_枚をまたいだら_続きの番号から始める", async () => {
+    const settings: PptxSettings = {
+      ...DEFAULT_PPTX_SETTINGS,
+      layout: { ...DEFAULT_PPTX_SETTINGS.layout, maxBulletItems: 3 },
+    };
+    const deck = buildDeck(
+      "## A\n\n1. a\n2. b\n3. c\n4. d\n5. e\n",
+      settings,
+      slideMetrics(settings),
+    );
+    const zip = await JSZip.loadAsync(await buildPptx(deck, async () => null), {
+      base64: true,
+    });
+    const second = await zip.file("ppt/slides/slide2.xml")?.async("string");
+    expect(numbers(second ?? "")).toEqual([4, 4]);
   });
 });

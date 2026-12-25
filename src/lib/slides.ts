@@ -46,7 +46,8 @@ export type SlideAlign = "center" | "right";
 export type SlideBlock =
   | { kind: "paragraph"; runs: Run[]; align?: SlideAlign }
   | { kind: "heading"; runs: Run[]; align?: SlideAlign }
-  | { kind: "bullet"; runs: Run[]; level: number }
+  /// 箇条書き。番号付きリストの項目は番号も持つ（32-9）
+  | { kind: "bullet"; runs: Run[]; level: number; number?: number }
   | { kind: "code"; text: string; language: string }
   /// 表。区切り行は落とし、セルごとに run で持つ（`\|` は字、`**` は装飾に。
   /// 棚卸し 2026-09-17: 行のまま持って `split("|")` していたので列がずれ、
@@ -257,11 +258,12 @@ export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
       }
       case "BulletList":
       case "OrderedList":
-        for (const item of listItems(node)) {
+        for (const item of listItems(text, node)) {
           add({
             kind: "bullet",
             runs: runsOf(text, item.node),
             level: item.level,
+            ...(item.number === undefined ? {} : { number: item.number }),
           });
           // 項目の中のコードは、項目のあとにコードの枠として置く（24-5。以前は
           // 項目の字からも外し、コードの枠にもしないので黙って消えた）
@@ -335,17 +337,29 @@ export function cardsOf(blocks: readonly SlideBlock[]): Card[] | null {
 }
 
 /// 箇条書きの項目を階層ごとに平らに並べる。
-function listItems(
-  list: SyntaxNode,
-  level = 0,
-): { node: SyntaxNode; level: number }[] {
-  const found: { node: SyntaxNode; level: number }[] = [];
+type ListedItem = { node: SyntaxNode; level: number; number?: number };
+
+function listItems(text: string, list: SyntaxNode, level = 0): ListedItem[] {
+  const found: ListedItem[] = [];
+  // 番号は最初の項目の数字から 1 ずつ（Markdown の決まり。書いた数字には依らない）
+  let number: number | undefined;
   for (let item = list.firstChild; item; item = item.nextSibling) {
     if (item.name !== "ListItem") continue;
-    found.push({ node: item, level });
+    if (list.name === "OrderedList") {
+      const mark = item.getChild("ListMark");
+      number =
+        number === undefined
+          ? parseInt(mark ? text.slice(mark.from, mark.to) : "1", 10)
+          : number + 1;
+    }
+    found.push({
+      node: item,
+      level,
+      ...(number === undefined ? {} : { number }),
+    });
     for (let child = item.firstChild; child; child = child.nextSibling) {
       if (child.name === "BulletList" || child.name === "OrderedList") {
-        found.push(...listItems(child, level + 1));
+        found.push(...listItems(text, child, level + 1));
       }
     }
   }

@@ -407,6 +407,25 @@ describe("splitDeck", () => {
     ).toEqual([0, 1]);
   });
 
+  test("test_番号付きリストは番号を持つ（32-9）", () => {
+    const deck = splitDeck(
+      "## A\n\n3. 三\n1. 四\n    - 点\n    1. 子\n7. 五\n\n- 点\n",
+    );
+    expect(
+      deck.slides[0].blocks.map((block) =>
+        block.kind === "bullet" ? [said(block), block.level, block.number] : [],
+      ),
+    ).toEqual([
+      // 始まりは最初の番号。あとは書いた数字に依らず 1 ずつ進む（Markdown の決まり）
+      ["三", 0, 3],
+      ["四", 0, 4],
+      ["点", 1, undefined],
+      ["子", 1, 1],
+      ["五", 0, 5],
+      ["点", 0, undefined],
+    ]);
+  });
+
   test("`###` はスライドの中の小見出し", () => {
     const deck = splitDeck("## A\n\n### 小見出し\n\n本文\n");
     expect(deck.slides[0].blocks[0].kind).toBe("heading");

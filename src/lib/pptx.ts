@@ -337,15 +337,45 @@ function placeCards(
   }
 }
 
+/// PowerPoint の番号の始まりに置ける範囲（buAutoNum の startAt）
+const MAX_START = 32767;
+
+/// 番号付きリストの**始まりの番号**を項目ごとに答える（32-9。番号の無い項目は null）。
+///
+/// PowerPoint は、始まりの同じ段落が続くあいだ自分で数える。同じ並びには同じ始まりを
+/// 渡す — 項目ごとの番号を始まりにすると、向こうで項目を足しても後ろの番号が動かない。
+/// 枚や箱をまたいだ続きは、その番号から始める
+function numbering(): (block: SlideBlock) => number | null {
+  // 階層ごとの、いま数えている並び
+  let running: { start: number; next: number }[] = [];
+  return (block) => {
+    if (block.kind !== "bullet") {
+      running = []; // 段落が挟まると、PowerPoint は数え直す
+      return null;
+    }
+    running.length = Math.min(running.length, block.level + 1);
+    if (block.number === undefined) {
+      delete running[block.level];
+      return null;
+    }
+    const last = running[block.level];
+    const start = last?.next === block.number ? last.start : block.number;
+    running[block.level] = { start, next: block.number + 1 };
+    return Math.min(Math.max(1, start), MAX_START);
+  };
+}
+
 /// 文章・箇条書き・小見出しを 1 つの枠に流す形に直す。
 function flowRuns(
   blocks: readonly SlideBlock[],
   theme: SlideTheme,
   sheet: SlideMetrics,
 ) {
+  const listed = numbering();
   return blocks.flatMap((block) => {
     if (block.kind === "code" || block.kind === "table") return [];
     const heading = block.kind === "heading";
+    const start = listed(block);
     return block.runs.map((run, index) =>
       textRun(
         run,
@@ -355,7 +385,13 @@ function flowRuns(
           // 寄せ（22-5）。段落の props は行の頭の run から読まれるので、全部に付ける
           ...("align" in block && block.align ? { align: block.align } : {}),
           ...(index === 0 && block.kind === "bullet"
-            ? { bullet: true, indentLevel: Math.min(block.level, MAX_LEVEL) }
+            ? {
+                bullet:
+                  start === null
+                    ? true
+                    : { type: "number" as const, numberStartAt: start },
+                indentLevel: Math.min(block.level, MAX_LEVEL),
+              }
             : {}),
           ...(index === block.runs.length - 1 ? { breakLine: true } : {}),
         },
