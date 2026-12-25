@@ -39,6 +39,8 @@ export type PreferencesProps = {
   onClose: () => void;
   /// 開いているノートの本文を返す。開いていなければ null
   noteText: (() => string) | null;
+  /// 埋め込み `![[…]]` の中身（PowerPoint の下絵用）
+  resolveEmbeds: (text: string) => Promise<Map<string, string>>;
   /// 履歴フォルダの大きさ（バイト）を聞く。失敗したら 0 として扱う
   historyUsage: () => Promise<number>;
   /// Ollama に入っているモデル名を聞く。失敗したら空
@@ -173,6 +175,7 @@ export function PreferencesDialog(props: PreferencesProps) {
           onChangePptxSettings={onChangePptxSettings}
           onResetPptxSettings={props.onResetPptxSettings}
           noteText={props.noteText}
+          resolveEmbeds={props.resolveEmbeds}
         />
       ) : tab === "qiita" ? (
         <QiitaPreferences token={props.qiitaToken} />

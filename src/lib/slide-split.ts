@@ -98,9 +98,13 @@ export function buildDeck(
   settings: PptxSettings,
   metrics: SlideMetrics,
   canDraw: (source: string) => boolean = () => true,
+  embeds?: ReadonlyMap<string, string>,
 ): Deck {
   return splitForDensity(
-    diagramsAsImages(splitDeck(text, settings.layout.splitLevel), canDraw),
+    diagramsAsImages(
+      splitDeck(text, settings.layout.splitLevel, embeds),
+      canDraw,
+    ),
     settings,
     metrics,
   );

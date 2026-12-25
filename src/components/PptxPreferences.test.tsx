@@ -16,6 +16,7 @@ function setup(over: Partial<PptxPreferencesProps> = {}) {
     onChangePptxSettings: vi.fn(),
     onResetPptxSettings: vi.fn(),
     noteText: null,
+    resolveEmbeds: vi.fn(async () => new Map()),
     ...over,
   };
   render(<PptxPreferences {...props} />);
@@ -73,6 +74,18 @@ describe("PptxPreferences", () => {
         .filter((button) => button.closest(".preview-tabs") !== null)[0],
     );
     expect(screen.getByRole("img")).toBeTruthy();
+  });
+
+  test("test_PV-03_このノートの下絵は_埋め込みの中身も出す（33-8）", async () => {
+    vi.useFakeTimers();
+    setup({
+      noteText: () => "## 題\n\n![[部品]]\n",
+      resolveEmbeds: async () => new Map([["部品", "| a |\n| - |\n| 1 |\n"]]),
+    });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300)));
+    fireEvent.click(screen.getByRole("button", { name: "このノート" }));
+    // 下絵は字を描かない。埋め込みの中の表の枠が出るかで見る
+    expect(screen.getByRole("img").querySelector(".sp-table")).toBeTruthy();
   });
 
   test("test_CFG-02_「自分で決める」のときだけ幅と高さの欄が出る", () => {

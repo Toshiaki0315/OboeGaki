@@ -800,3 +800,236 @@ describe("リストの中のコードは HTML と同じ字になる（27-1 の�
     expect(pptx).toEqual(html);
   });
 });
+
+/// 最初の枚の塊を「種類: 字」で並べる
+function shown(source: string, at = 0): string[] {
+  return splitDeck(source).slides[at].blocks.map((block) => {
+    if (block.kind === "code") return `code: ${block.text}`;
+    if (block.kind === "table") {
+      return `table: ${block.rows.map((row) => row.map(plainText).join("/")).join(" ")}`;
+    }
+    const mark = block.kind === "bullet" ? `${block.level}` : "";
+    return `${block.kind}${mark}: ${plainText(block.runs)}`;
+  });
+}
+
+describe("題・表紙・ノートの字（33-7）", () => {
+  test("test_題のリンクは字だけにし_逃がしと文字参照は戻す", () => {
+    const deck = splitDeck(
+      "# [題](https://e.com)の*話*\n\n## a\\*b &amp; <https://e.com>\n\n## ![絵](a.png) 図\n",
+    );
+    expect(deck.title).toBe("題の話");
+    expect(deck.slides.map((slide) => slide.title)).toEqual([
+      "a*b & https://e.com",
+      "絵 図",
+    ]);
+  });
+
+  test("test_ノートのリンクと逃がしも同じ", () => {
+    const deck = splitDeck(
+      "## A\n\n> \\*[題](https://e.com) &lt;1&gt;\n> つづき\n",
+    );
+    expect(deck.slides[0].notes).toBe("*題 <1> つづき");
+  });
+});
+
+describe("角かっこの字（33-7）", () => {
+  test("test_リンクでない角かっこは残す", () => {
+    expect(shown("## A\n\n配列[0]と[注]と a[1][2]\n")).toEqual([
+      "paragraph: 配列[0]と[注]と a[1][2]",
+    ]);
+  });
+
+  test("test_参照リンクは宛先を引いてリンクにする", () => {
+    const deck = splitDeck(
+      "## A\n\n[題][Ref]と[ref][]と[ref]\n\n[ref]: https://e.com\n",
+    );
+    const [body] = deck.slides[0].blocks;
+    expect(body.kind === "paragraph" && body.runs).toEqual([
+      { text: "題", link: "https://e.com" },
+      { text: "と" },
+      { text: "ref", link: "https://e.com" },
+      { text: "と" },
+      { text: "ref", link: "https://e.com" },
+    ]);
+  });
+});
+
+describe("黙って消えていた塊（33-6）", () => {
+  test("test_数式のブロックは元の式を等幅の枠に置く", () => {
+    expect(shown("## A\n\n$$\nx^2\n\\frac{1}{2}\n$$\n")).toEqual([
+      "code: x^2\n\\frac{1}{2}",
+    ]);
+  });
+
+  test("test_HTML_の塊はタグだけ外して中身を残す", () => {
+    expect(
+      shown(
+        '## A\n\n<div class="x">\n中身の**太字**<br>と\n</div>\n\n<!-- 覚え -->\n\n<hr>\n\n後ろ\n',
+      ),
+    ).toEqual(["paragraph: 中身の太字 と", "paragraph: 後ろ"]);
+  });
+
+  test("test_引用の中の箇条書き・コード・表・数式もノートに残す", () => {
+    const deck = splitDeck(
+      [
+        "## A",
+        "",
+        "> 話す",
+        ">",
+        "> - 一",
+        ">   1. 二",
+        ">",
+        "> ```js",
+        "> let a = 1;",
+        ">   b();",
+        "> ```",
+        ">",
+        "> | x | y |",
+        "> | --- | --- |",
+        "> | 1 | 2 |",
+        ">",
+        "> $$",
+        "> z^2",
+        "> $$",
+        ">",
+        "> > 入れ子",
+      ].join("\n"),
+    );
+    expect(deck.slides[0].notes.split("\n")).toEqual([
+      "話す",
+      "- 一",
+      "  1. 二",
+      "let a = 1;",
+      "  b();",
+      "x | y",
+      "1 | 2",
+      "z^2",
+      "入れ子",
+    ]);
+  });
+});
+
+describe("表のすぐ下の行（33-6）", () => {
+  test("test_縦棒の無い行も_表の行として残す（GFM）", () => {
+    expect(shown("## A\n\n| a | b |\n| - | - |\n| 1 | 2 |\nつづき\n")).toEqual([
+      "table: a/b 1/2 つづき/",
+    ]);
+  });
+});
+
+describe("脚注（33-6）", () => {
+  test("test_脚注は_指した枚の終わりに置く", () => {
+    const source =
+      "## A\n\n甲[^1]\n\n## B\n\n乙[^注] と丙[^1]\n\n[^1]: 一つ目\n[^注]: 二つ目の **注** です\n    つづき\n";
+    expect(shown(source, 0)).toEqual([
+      "paragraph: 甲[1]",
+      "paragraph: [1] 一つ目",
+    ]);
+    expect(shown(source, 1)).toEqual([
+      "paragraph: 乙[注] と丙[1]",
+      "paragraph: [注] 二つ目の 注 です つづき",
+      "paragraph: [1] 一つ目",
+    ]);
+  });
+
+  test("test_題の注も本文に_引用と表紙の注はノートに置く", () => {
+    const deck = splitDeck(
+      "# 表紙[^a]\n\n## 題[^b]\n\n> 話す[^c]\n\n[^a]: 甲\n[^b]: 乙\n[^c]: 丙\n",
+    );
+    expect(deck.title).toBe("表紙[a]");
+    expect(deck.notes).toBe("[a] 甲");
+    expect(deck.slides[0].title).toBe("題[b]");
+    expect(
+      deck.slides[0].blocks.map(
+        (b) => b.kind === "paragraph" && plainText(b.runs),
+      ),
+    ).toEqual(["[b] 乙"]);
+    expect(deck.slides[0].notes).toBe("話す[c]\n[c] 丙");
+  });
+
+  test("test_中身の無い印とコードの中の定義は字のまま", () => {
+    expect(shown("## A\n\n甲[^9]\n\n```\n[^9]: 例\n```\n")).toEqual([
+      "paragraph: 甲[^9]",
+      "code: [^9]: 例",
+    ]);
+  });
+});
+
+describe("リスト項目の中の塊（33-8）", () => {
+  test("test_項目の中の表は表に_引用はノートに_順番も保つ", () => {
+    const source = [
+      "## A",
+      "",
+      "- 甲",
+      "",
+      "  | a | b |",
+      "  | - | - |",
+      "  | 1 | 2 |",
+      "",
+      "  > 話す",
+      "",
+      "  - 乙",
+      "",
+      "    ```",
+      "    code",
+      "    ```",
+      "- | c |",
+      "  | - |",
+      "  | 3 |",
+      "- 丙",
+    ].join("\n");
+    expect(shown(source)).toEqual([
+      "bullet0: 甲",
+      "table: a/b 1/2",
+      "bullet1: 乙",
+      "code: code",
+      "table: c 3",
+      "bullet0: 丙",
+    ]);
+    expect(splitDeck(source).slides[0].notes).toBe("話す");
+  });
+});
+
+describe("埋め込み（33-8 / ADR-0058）", () => {
+  const embeds = new Map([
+    [
+      "部品",
+      "---\nid: x\n---\n# 部品の題\n\n子の本文[^1]\n\n- 甲\n\n[^1]: 子の注\n",
+    ],
+    ["節", "## 節の題\n\n節の本文\n"],
+    ["外", "中身\n\n![[部品]]\n"],
+  ]);
+  const slides = (source: string, level: 1 | 2 | 3 = 2) =>
+    splitDeck(source, level, embeds).slides.map((slide) => [
+      `${slide.kind}: ${slide.title}`,
+      ...slide.blocks.map(said),
+    ]);
+
+  test("test_行まるごとの埋め込みは中身を置く_見出し_1_は扉でなく枚にする", () => {
+    expect(slides("# 表紙\n\n## A\n\n前\n![[部品]]\n後\n\n![[節]]\n")).toEqual([
+      ["content: A", "前"],
+      ["content: 部品の題", "子の本文[1]", "甲", "後", "[1] 子の注"],
+      ["content: 節の題", "節の本文"],
+    ]);
+  });
+
+  test("test_見出し_1_で分けるときは_そのまま枚になる", () => {
+    expect(
+      slides("# A\n\n本文\n\n![[部品]]\n", 1).map(([title]) => title),
+    ).toEqual(["content: 部品の題"]);
+  });
+
+  test("test_親と同じ名前の脚注は_別の番号にする（32-7 と同じく混ぜない）", () => {
+    expect(slides("## A\n\n親[^1]\n\n![[部品]]\n\n[^1]: 親の注\n")).toEqual([
+      ["content: A", "親[1]", "[1] 親の注"],
+      ["content: 部品の題", "子の本文[2]", "甲", "[2] 子の注"],
+    ]);
+  });
+
+  test("test_解決できないもの・コードの中・1_段より深いものは字のまま", () => {
+    expect(
+      slides("## A\n\n![[無い]]\n\n```\n![[節]]\n```\n\n![[外]]\n"),
+    ).toEqual([["content: A", "![[無い]]", "", "中身", "![[部品]]"]]);
+  });
+});

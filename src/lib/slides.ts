@@ -15,26 +15,35 @@
 // **解析はエディタと同じ Lezer に任せる。** パーサを 2 本にしない
 // （ADR-0007 の判断）。フェンス・表・引用の細かい規則を書き直さずに済む。
 
-import { markdown } from "@codemirror/lang-markdown";
-import MarkdownIt from "markdown-it";
-import { Table, TaskList } from "@lezer/markdown";
-import { tableAlign, type TableAlign } from "../markdown/table-align";
 import type { SyntaxNode } from "@lezer/common";
-import { containersOf } from "./container-lines";
+import type { TableAlign } from "../markdown/table-align";
+import { containersOf, verbatimLines } from "./container-lines";
 import { DEFAULT_SUMMARY } from "../editor/details-container";
 import { xmlSafeText } from "./xml-safe";
 import { bodyText } from "../markdown/front-matter";
-import { splitImageAlt } from "../markdown/image-size";
-import { isCellBreak } from "../markdown/cell-break";
-import { plainText, sameStyle, type Run } from "../markdown/runs";
+import { plainText, type Run } from "../markdown/runs";
+import { withEmbeds } from "./deck-embeds";
+import { takeFootnotes } from "./footnotes";
 import {
-  hexForPptx,
-  isSpanClose,
-  parseColorSpan,
-  spanStyleOf,
-} from "./text-color";
-import { relaxedAsterisk } from "../editor/relaxed-emphasis";
-import { extendedInline } from "../editor/extended-inline";
+  referenceLinks,
+  runsOf,
+  slideParser,
+  type SlideSource,
+} from "./slide-runs";
+import {
+  columnAligns,
+  fencedCode,
+  htmlRuns,
+  imageOnly,
+  inlineRuns,
+  ITEM_TEXT,
+  listedCode,
+  listItems,
+  LISTS,
+  mathSource,
+  noteLines,
+  tableRows,
+} from "./slide-blocks";
 
 /// 装飾を持った文字のかたまり（TASKS 5-1）。Word と共有（ADR-0068 / markdown/runs）
 export type { Run } from "../markdown/runs";
@@ -81,27 +90,9 @@ export type Deck = {
 /// 題の無い枚と表紙に出す字
 export const UNTITLED = "無題";
 
-const parser = markdown({
-  extensions: [relaxedAsterisk, extendedInline, TaskList, Table],
-}).language.parser;
-
 // 下線の見出し（setext: `題\n===`）も見出しとして割る（24-5。HTML と Word は見出しに
 // するのに、PowerPoint だけ `#` の形しか見ておらず、下線の見出しが消えていた）
 const HEADING = /^(?:ATX|Setext)Heading(\d)$/;
-// 装飾の記号（スライドに `**` を出さない）。本文の写しを作るだけで、
-// ソースには触れない
-const MARKS = new Set([
-  "EmphasisMark",
-  "StrikethroughMark",
-  "HighlightMark",
-  "CodeMark",
-  "LinkMark",
-  "WikiLinkMark",
-  "HeaderMark",
-  "QuoteMark",
-  "ListMark",
-]);
-
 /// 何番目の見出しでスライドを分けるか（CFG-40。既定は 2 = `##`）。
 ///
 /// **浅い見出しは扉、同じ深さは本文の枚、深い見出しは枚の中の小見出し**。
@@ -165,14 +156,28 @@ function escapeMarkdown(text: string): string {
   return text.replace(/[!-/:-@[-`{-~]/g, (char) => `\\${char}`);
 }
 
-export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
+export function splitDeck(
+  markdownText: string,
+  splitLevel: SplitLevel = 2,
+  /// 埋め込みの対象 → 本文（ADR-0058。App が先に解決する）
+  embeds: ReadonlyMap<string, string> = new Map(),
+): Deck {
   // XML が許さない制御文字を入口で落とす（24-4。貼った U+000B で壊れた PowerPoint に
   // なった）。枚の中の字はすべてここから作る
   // front matter も本文として読まない（HTML・Word と同じ。24-5）。読むと YAML の
   // コメント行が表紙の題になり、リストや空行を含むものは副題に入った。書体などの
   // 見た目は呼び手が front matter から別に読む（readSlideTheme）
-  const { text, aligns } = withoutContainerLines(xmlSafeText(bodyText(source)));
-  const tree = parser.parse(text);
+  const body = xmlSafeText(
+    withEmbeds(bodyText(markdownText), embeds, splitLevel),
+  );
+  const { text: prose, notes } = takeFootnotes(body, () => verbatimLines(body));
+  const { text, aligns } = withoutContainerLines(prose);
+  const top = slideParser.parse(text).topNode;
+  const source: SlideSource = {
+    text,
+    links: referenceLinks(text, top),
+    footnotes: new Set(notes.keys()),
+  };
   // その位置の寄せ（段落と小見出しにだけ使う。決定 4）
   const alignAt = (pos: number): { align?: SlideAlign } => {
     const found = aligns.find((range) => range.from <= pos && pos < range.to);
@@ -196,45 +201,57 @@ export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
     page().blocks.push(block);
   };
 
-  for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
-    const heading = HEADING.exec(node.name);
-    if (heading) {
-      const level = Number(heading[1]);
-      const body = plain(text, node);
-      // 枚が替わる見出しで寄せの囲みも切れる（ADR-0069 の決定 4。囲みの中に
-      // `##` を書いたら、そこから先は寄せない）
-      if (level <= splitLevel) {
-        for (const range of aligns) {
-          if (range.from <= node.from && node.from < range.to) {
-            range.to = node.from;
-          }
-        }
+  /// いま本文と話すことを受け取るもの（枚・扉・表紙）
+  const owner = (): Slide | Deck => current ?? section ?? deck;
+  const say = (to: Slide | Deck, lines: readonly string[]) => {
+    const said = lines.join("\n");
+    if (said) to.notes = to.notes ? `${to.notes}\n${said}` : said;
+  };
+
+  // 脚注は指した枚の終わりに置く（33-6）。題と本文で指したものと、話すことの中で
+  // 指したものを分けて覚えておく
+  const cited = new Map<Slide | Deck, { shown: string[]; said: string[] }>();
+  const cite = (node: SyntaxNode, where: "shown" | "said") => {
+    if (notes.size === 0) return;
+    const to = owner();
+    node.cursor().iterate((child) => {
+      if (child.name !== "FootnoteRef") return;
+      const label = text.slice(child.from + 2, child.to - 1);
+      if (!notes.has(label)) return;
+      const labels = cited.get(to) ?? { shown: [], said: [] };
+      if (!labels[where].includes(label)) labels[where].push(label);
+      cited.set(to, labels);
+    });
+  };
+
+  const placeList = (list: SyntaxNode, level: number) => {
+    for (const { node: item, number } of listItems(text, list)) {
+      const runs = runsOf(source, item);
+      const blocks: SyntaxNode[] = [];
+      for (let child = item.firstChild; child; child = child.nextSibling) {
+        if (!ITEM_TEXT.has(child.name)) blocks.push(child);
       }
-      if (level === 1 && !deck.title) {
-        deck.title = body;
-      } else if (level < splitLevel) {
-        // **2 つ目以降の `#` は扉にする**（TASKS 5-3）。これまでは捨てて
-        // いたので、書いた区切りが PowerPoint 側に届かなかった
-        section = {
-          kind: "section",
-          title: body,
-          blocks: [],
-          images: [],
-          notes: "",
-        };
-        deck.slides.push(section);
-        current = null; // 扉に本文は載せない（下に本文があれば次の枚を開く）
-      } else if (level === splitLevel) {
-        open(body);
-      } else {
+      // 字が無くほかの塊だけの項目（`- | a | b |`）は、空の点を残さない
+      if (plainText(runs) !== "" || blocks.length === 0) {
         add({
-          kind: "heading",
-          runs: runsOf(text, node),
-          ...alignAt(node.from),
+          kind: "bullet",
+          runs,
+          level,
+          ...(number === undefined ? {} : { number }),
         });
       }
-      continue;
+      // 項目の中の塊は、書いた順に項目のあとへ置く（24-5 / 33-8。以前は表が項目の
+      // 字に混ざって 1 行になり、引用もくっついた）
+      for (const block of blocks) {
+        if (LISTS.has(block.name)) placeList(block, level + 1);
+        else if (block.name === "FencedCode" || block.name === "CodeBlock") {
+          add(listedCode(text, block));
+        } else place(block);
+      }
     }
+  };
+
+  const place = (node: SyntaxNode) => {
     switch (node.name) {
       case "Paragraph": {
         const image = imageOnly(text, node);
@@ -243,7 +260,7 @@ export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
           page().images.push(image);
           break;
         }
-        const runs = runsOf(text, node);
+        const runs = runsOf(source, node);
         if (plainText(runs) === "") break;
         // 表紙に載る文章は副題へ。扉の下の文章は表紙のものではない（32-4）
         if (current || section) {
@@ -251,50 +268,101 @@ export function splitDeck(source: string, splitLevel: SplitLevel = 2): Deck {
         } else subtitle.push(plainText(runs));
         break;
       }
-      case "Blockquote": {
-        const body = plain(text, node);
-        const owner = current ?? section ?? deck; // 話すことは枚を増やさない
-        if (body) owner.notes = owner.notes ? `${owner.notes}\n${body}` : body;
+      case "Blockquote":
+        say(owner(), noteLines(source, node)); // 話すことは枚を増やさない
         break;
-      }
       case "BulletList":
       case "OrderedList":
-        for (const item of listItems(text, node)) {
-          add({
-            kind: "bullet",
-            runs: runsOf(text, item.node),
-            level: item.level,
-            ...(item.number === undefined ? {} : { number: item.number }),
-          });
-          // 項目の中のコードは、項目のあとにコードの枠として置く（24-5。以前は
-          // 項目の字からも外し、コードの枠にもしないので黙って消えた）
-          for (
-            let child = item.node.firstChild;
-            child;
-            child = child.nextSibling
-          ) {
-            if (child.name === "FencedCode" || child.name === "CodeBlock") {
-              add(listedCode(text, child));
-            }
-          }
-        }
+        placeList(node, 0);
         break;
       case "FencedCode":
       case "CodeBlock":
         add(fencedCode(text, node));
         break;
+      case "MathBlock": {
+        const latex = mathSource(text, node);
+        if (latex) add({ kind: "code", text: latex, language: "" });
+        break;
+      }
+      case "HTMLBlock": {
+        const runs = htmlRuns(source, node);
+        if (runs.length > 0) add({ kind: "paragraph", runs });
+        break;
+      }
       case "Table":
         add({
           kind: "table",
-          rows: tableRows(text, node),
+          rows: tableRows(source, node),
           ...columnAligns(text, node),
         });
         break;
       default:
         break;
     }
+  };
+
+  const placeHeading = (node: SyntaxNode, level: number) => {
+    // 題は装飾を持たないが、読み方は本文と同じ（33-7。以前は別の読み方で、
+    // リンクの URL や `\*` が字のまま題に出た）
+    const title = plainText(runsOf(source, node));
+    // 枚が替わる見出しで寄せの囲みも切れる（ADR-0069 の決定 4。囲みの中に
+    // `##` を書いたら、そこから先は寄せない）
+    if (level <= splitLevel) {
+      for (const range of aligns) {
+        if (range.from <= node.from && node.from < range.to) {
+          range.to = node.from;
+        }
+      }
+    }
+    if (level === 1 && !deck.title) {
+      deck.title = title;
+    } else if (level < splitLevel) {
+      // **2 つ目以降の `#` は扉にする**（TASKS 5-3）。これまでは捨てて
+      // いたので、書いた区切りが PowerPoint 側に届かなかった
+      section = { kind: "section", title, blocks: [], images: [], notes: "" };
+      deck.slides.push(section);
+      current = null; // 扉に本文は載せない（下に本文があれば次の枚を開く）
+    } else if (level === splitLevel) {
+      open(title);
+    } else {
+      add({
+        kind: "heading",
+        runs: runsOf(source, node),
+        ...alignAt(node.from),
+      });
+    }
+  };
+
+  for (let node = top.firstChild; node; node = node.nextSibling) {
+    const heading = HEADING.exec(node.name);
+    if (heading) placeHeading(node, Number(heading[1]));
+    else place(node);
+    cite(node, node.name === "Blockquote" ? "said" : "shown");
   }
   deck.subtitle = subtitle.join("\n");
+
+  for (const [to, { shown, said }] of cited) {
+    const runs = (label: string): Run[] => [
+      { text: `[${label}] ` },
+      ...inlineRuns(source, notes.get(label) ?? ""),
+    ];
+    // 表紙と扉には本文を置く場所が無いので、注もノートへ
+    if ("kind" in to && to.kind === "content") {
+      for (const label of shown) {
+        to.blocks.push({ kind: "paragraph", runs: runs(label) });
+      }
+    } else
+      say(
+        to,
+        shown.map((label) => plainText(runs(label))),
+      );
+    say(
+      to,
+      said
+        .filter((label) => !shown.includes(label))
+        .map((label) => plainText(runs(label))),
+    );
+  }
   return deck;
 }
 
@@ -335,488 +403,6 @@ export function cardsOf(blocks: readonly SlideBlock[]): Card[] | null {
   }
   if (cards.length < 2 || cards.length > MAX_CARDS) return null;
   return cards;
-}
-
-/// 箇条書きの項目を階層ごとに平らに並べる。
-type ListedItem = { node: SyntaxNode; level: number; number?: number };
-
-function listItems(text: string, list: SyntaxNode, level = 0): ListedItem[] {
-  const found: ListedItem[] = [];
-  // 番号は最初の項目の数字から 1 ずつ（Markdown の決まり。書いた数字には依らない）
-  let number: number | undefined;
-  for (let item = list.firstChild; item; item = item.nextSibling) {
-    if (item.name !== "ListItem") continue;
-    if (list.name === "OrderedList") {
-      const mark = item.getChild("ListMark");
-      number =
-        number === undefined
-          ? parseInt(mark ? text.slice(mark.from, mark.to) : "1", 10)
-          : number + 1;
-    }
-    found.push({
-      node: item,
-      level,
-      ...(number === undefined ? {} : { number }),
-    });
-    for (let child = item.firstChild; child; child = child.nextSibling) {
-      if (child.name === "BulletList" || child.name === "OrderedList") {
-        found.push(...listItems(text, child, level + 1));
-      }
-    }
-  }
-  return found;
-}
-
-function fencedCode(text: string, node: SyntaxNode): SlideBlock {
-  if (node.name === "CodeBlock") {
-    // 字下げのコード。Lezer は 1 行ずつ別の CodeText に分けるので、最初の 1 つだけ
-    // 読むと 2 行目以降が黙って消えた（24-4）。行の範囲から字下げ（空白 4 つか
-    // タブ 1 つ）を外して読む。空行もそのまま残す
-    const start = text.lastIndexOf("\n", node.from - 1) + 1;
-    const lines = text
-      .slice(start, node.to)
-      .replace(/\n+$/, "")
-      .split("\n")
-      .map((line) => line.replace(/^(?: {1,4}|\t)/, ""));
-    return { kind: "code", text: lines.join("\n"), language: "" };
-  }
-  const info = node.getChild("CodeInfo");
-  const body = node.getChild("CodeText");
-  return {
-    kind: "code",
-    text: body ? text.slice(body.from, body.to) : "",
-    language: info ? text.slice(info.from, info.to).trim() : "",
-  };
-}
-
-/// タブの桁（CommonMark と同じく 4 桁ごとに止まる）
-const TAB_STOP = 4;
-
-/// 行の頭の `from`〜`to` の桁数（タブは次の止まりまで）
-function columnsOf(line: string, from: number, to: number): number {
-  let column = 0;
-  for (let at = from; at < to; at += 1) {
-    column =
-      line[at] === "\t" ? column + TAB_STOP - (column % TAB_STOP) : column + 1;
-  }
-  return column;
-}
-
-/// 行の頭から `columns` 桁ぶんの空白とタブを外す。タブが境目をまたぐときは、
-/// はみ出た桁を空白で残す（CommonMark と同じ読み方。27-1）
-function stripColumns(line: string, columns: number): string {
-  let column = 0;
-  let at = 0;
-  while (at < line.length && column < columns) {
-    const char = line[at];
-    if (char === " ") {
-      column += 1;
-    } else if (char === "\t") {
-      const next = column + TAB_STOP - (column % TAB_STOP);
-      if (next > columns)
-        return " ".repeat(next - columns) + line.slice(at + 1);
-      column = next;
-    } else {
-      break;
-    }
-    at += 1;
-  }
-  return line.slice(at);
-}
-
-/// 項目の中身が始まる桁（印のあとの空白 1〜4 桁まで。5 桁以上なら印 + 1 桁）
-function contentColumn(text: string, item: SyntaxNode): number {
-  const mark = item.getChild("ListMark");
-  const lineStart = text.lastIndexOf("\n", item.from - 1) + 1;
-  const line = text.slice(lineStart, text.indexOf("\n", item.from) >>> 0);
-  if (!mark) return columnsOf(line, 0, item.from - lineStart);
-  const markEnd = mark.to - lineStart;
-  const markColumn = columnsOf(line, 0, markEnd);
-  let after = markEnd;
-  while (line[after] === " " || line[after] === "\t") after += 1;
-  const gap = columnsOf(line, 0, after) - markColumn;
-  // 印のあとが空（空の項目）か 5 桁以上なら、中身は印 + 1 桁から（残りは字下げのコード）
-  return gap === 0 || gap > 4 || after >= line.length
-    ? markColumn + 1
-    : markColumn + gap;
-}
-
-/// リストの項目の中のコード。**行の範囲から読み、どの行からも字下げを桁で外す**
-/// （25-1。リストの中では Lezer がコードを 1 行ずつ別の CodeText に分けるので、
-/// 最初の 1 つだけ読むと 2 行目から後ろが黙って消えた）。
-/// - フェンス: 開きのフェンスの桁まで外す（それより深いぶんはコードの字下げ）
-/// - 字下げのコード: 項目の中身の桁 + 4 桁を外す（25-3）
-///
-/// 字の数ではなく**桁で**数える。タブは 4 桁なので、項目の字下げ（2 桁）より深い
-/// タブは、超えたぶんをコードの字下げとして残す（27-1。HTML と同じ）
-function listedCode(text: string, node: SyntaxNode): SlideBlock {
-  const block = fencedCode(text, node);
-  if (block.kind !== "code") return block;
-  const lineStart = text.lastIndexOf("\n", node.from - 1) + 1;
-  let from: number;
-  let to: number;
-  let columns: number;
-  if (node.name === "CodeBlock") {
-    from = lineStart;
-    to = node.to;
-    const item = node.parent;
-    columns =
-      (item?.name === "ListItem" ? contentColumn(text, item) : 0) + TAB_STOP;
-  } else {
-    const opened = text.indexOf("\n", node.from);
-    if (opened < 0 || opened >= node.to) return { ...block, text: "" };
-    from = opened + 1;
-    // 閉じていれば、閉じのフェンスの行の手前まで
-    const marks = node.getChildren("CodeMark");
-    to =
-      marks.length >= 2
-        ? text.lastIndexOf("\n", marks[marks.length - 1].from - 1)
-        : node.to;
-    if (to < from) return { ...block, text: "" };
-    columns = columnsOf(
-      text.slice(lineStart, node.from),
-      0,
-      node.from - lineStart,
-    );
-  }
-  return {
-    ...block,
-    text: text
-      .slice(from, to)
-      .replace(/\n+$/, "")
-      .split("\n")
-      .map((line) => stripColumns(line, columns))
-      .join("\n"),
-  };
-}
-
-/// 画像だけの段落ならその URL。違えば null。
-function imageOnly(text: string, node: SyntaxNode): SlideImage | null {
-  const body = text.slice(node.from, node.to).trim();
-  const image = node.firstChild;
-  if (!image || image.name !== "Image") return null;
-  if (text.slice(image.from, image.to).trim() !== body) return null;
-  const url = image.getChild("URL");
-  if (!url) return null;
-  // `![説明](道)` の説明。`|300` の大きさ指定は説明ではない（6-8）
-  const marks = image.getChildren("LinkMark");
-  const raw = marks.length >= 2 ? text.slice(marks[0].to, marks[1].from) : "";
-  return {
-    url: text.slice(url.from, url.to),
-    alt: splitImageAlt(raw).alt,
-  };
-}
-
-/// 逃がし（`\*`）と文字参照（`&amp;`）を字に戻す。HTML 書き出しと同じ markdown-it の
-/// 規則を使う（自前の表を持つと、戻せる文字参照が HTML と食い違う）
-let unescaper: ((raw: string) => string) | null = null;
-function unescapeInline(raw: string): string {
-  if (!unescaper) {
-    const md = new MarkdownIt();
-    unescaper = (value) => md.utils.unescapeAll(value);
-  }
-  return unescaper(raw);
-}
-
-/// 装飾ごと拾った本文（TASKS 5-1）。
-///
-/// **記号は落とすが、装飾は落とさない。** 太字を素の文字にすると、書いた人が
-/// PowerPoint 側で付け直すことになる。入れ子のリストとコードは含めない
-/// （それぞれ別のブロックとして拾う）。`inCell` は表のセル（`<br>` が改行になる。
-/// ADR-0028。改行は run の字の `\n` で持つ）
-function runsOf(text: string, node: SyntaxNode, inCell = false): Run[] {
-  const runs: Run[] = [];
-  const styles: Run[] = [];
-  let pos = node.from;
-
-  const style = (): Omit<Run, "text"> =>
-    styles.reduce<Omit<Run, "text">>((merged, item) => {
-      const { text: _drop, ...rest } = item;
-      return { ...merged, ...rest };
-    }, {});
-
-  const emit = (to: number) => {
-    if (to <= pos) return;
-    const slice = text.slice(pos, to);
-    pos = to;
-    if (slice) runs.push({ text: slice, ...style() });
-  };
-
-  // **「自分自身か」を範囲で見ない。** 段落の全体が太字のとき
-  // （`**…**` だけの行）、StrongEmphasis の範囲は段落と同じになり、
-  // 自分と取り違えて装飾を取りこぼす（実測 2026-09-05）。
-  // 最初に入るのは必ず自分なので、数えて判じる
-  let entered = 0;
-  // 色の span（ADR-0061）: 開きで色を積み、対になる閉じで降ろす。タグは出さない
-  const colorStack: number[] = []; // 積んだときの styles の深さ
-  node.cursor().iterate(
-    (child) => {
-      if (++entered === 1) return true;
-      if (child.name === "HTMLTag") {
-        const tag = text.slice(child.from, child.to);
-        emit(child.from);
-        pos = Math.max(pos, child.to);
-        if (inCell && isCellBreak(tag)) {
-          runs.push({ text: "\n", ...style() });
-          return false;
-        }
-        const span = spanStyleOf(tag);
-        if (span !== null) {
-          const parsed = parseColorSpan(span);
-          const hex = parsed?.color ? hexForPptx(parsed.color) : undefined;
-          styles.push(hex ? { text: "", color: hex } : { text: "" });
-          colorStack.push(styles.length);
-        } else if (isSpanClose(tag) && colorStack.length > 0) {
-          styles.length = colorStack.pop()! - 1;
-        }
-        return false;
-      }
-      // 自動リンク `<https://…>`: URL を字として残し、リンクにする（24-5。以前は
-      // URL を記号として捨てて字が消えた）
-      if (child.name === "Autolink") {
-        emit(child.from);
-        const url = child.node.getChild("URL");
-        if (url) {
-          const target = text.slice(url.from, url.to);
-          // メールアドレスは mailto: にする（25-3。HTML と同じ。付けないと
-          // PowerPoint は相対の道として開こうとする）
-          const link =
-            target.includes("@") && !/^[a-z][a-z0-9+.-]*:/i.test(target)
-              ? `mailto:${target}`
-              : target;
-          runs.push({ text: target, ...style(), link });
-        }
-        pos = Math.max(pos, child.to);
-        return false;
-      }
-      // 逃がし `\*` と文字参照 `&amp;`: HTML と同じ字に戻す（24-5）
-      if (child.name === "Escape" || child.name === "Entity") {
-        emit(child.from);
-        const raw = text.slice(child.from, child.to);
-        runs.push({ text: unescapeInline(raw), ...style() });
-        pos = Math.max(pos, child.to);
-        return false;
-      }
-      // `\` の改行: ふつうの改行と同じに扱う（24-5。以前は `\` が字で残った）
-      if (child.name === "HardBreak") {
-        emit(child.from);
-        runs.push({ text: "\n", ...style() });
-        pos = Math.max(pos, child.to);
-        return false;
-      }
-      // リンクと画像の URL から後ろ（題 `"ttl"` と閉じ）は本文に出さない（24-5。
-      // 以前は題が本文に出た。文の中の画像も同じ = 25-3）
-      const owner = child.node.parent;
-      if (
-        child.name === "URL" &&
-        owner &&
-        (owner.name === "Link" || owner.name === "Image")
-      ) {
-        emit(child.from);
-        pos = Math.max(pos, owner.to);
-        return false;
-      }
-      if (
-        SKIP.has(child.name) ||
-        MARKS.has(child.name) ||
-        child.name === "URL"
-      ) {
-        // 記号と、別に拾うもの（入れ子のリスト・コード）は本文に出さない
-        emit(child.from);
-        pos = Math.max(pos, child.to);
-        return false;
-      }
-      const styled = STYLES[child.name];
-      if (styled) {
-        emit(child.from);
-        styles.push(
-          child.name === "Link"
-            ? { text: "", link: linkTarget(text, child.node) }
-            : { text: "", ...styled },
-        );
-      }
-      return true;
-    },
-    (child) => {
-      if (!STYLES[child.name] || styles.length === 0) return;
-      emit(child.to);
-      styles.pop();
-    },
-  );
-  emit(node.to);
-  return tidy(runs, inCell);
-}
-
-/// 区切り行（表の直下の TableDelimiter）から列の揃えを読む
-function columnAligns(
-  text: string,
-  table: SyntaxNode,
-): { aligns?: TableAlign[] } {
-  const rule = table.getChild("TableDelimiter");
-  if (!rule) return {};
-  const aligns = cellRanges(text, rule.from, rule.to).map((range) =>
-    tableAlign(text.slice(range.from, range.to)),
-  );
-  return aligns.some((align) => align !== null) ? { aligns } : {};
-}
-
-/// 表の行をセルごとの run にする。区切り行（TableDelimiter）は形式の飾りで
-/// 中身を持たない。セルの境目は**字面の縦棒**で見る（Lezer は中身の無い
-/// セルに TableCell ノードを作らないので、ノードだけ数えると列がずれる。
-/// `\|` は区切りにしない = GFM のリテラルなパイプ）
-function tableRows(text: string, table: SyntaxNode): Run[][][] {
-  const rows: Run[][][] = [];
-  for (
-    let row: SyntaxNode | null = table.firstChild;
-    row;
-    row = row.nextSibling
-  ) {
-    if (row.name !== "TableHeader" && row.name !== "TableRow") continue;
-    const cells = row.getChildren("TableCell");
-    const width = rows[0]?.length;
-    rows.push(
-      squareTo(
-        width,
-        cellRanges(text, row.from, row.to).map((range) => {
-          const cell = cells.find(
-            (found) => found.from >= range.from && found.to <= range.to,
-          );
-          if (!cell) return [];
-          return runsOf(text, cell, true).map((run) => ({
-            ...run,
-            text: run.text.replace(/\\\|/g, "|"),
-          }));
-        }),
-      ),
-    );
-  }
-  return rows;
-}
-
-/// 列数を見出しの行に揃える（GFM: 多い分は切り、足りない分は空のセル）。
-/// pptxgenjs は列の数を 1 行目から数えるので、揃えないと tc と gridCol の数が
-/// 食い違う XML になる（レビュー 2026-09-24 / 21-3）
-function squareTo(width: number | undefined, cells: Run[][]): Run[][] {
-  if (width === undefined) return cells;
-  if (cells.length > width) return cells.slice(0, width);
-  return [...cells, ...Array.from({ length: width - cells.length }, () => [])];
-}
-
-/// 行の中のセルの範囲（先頭・末尾の縦棒の外は数えない。`\|` は区切りでない）
-function cellRanges(
-  text: string,
-  from: number,
-  to: number,
-): { from: number; to: number }[] {
-  const line = text.slice(from, to);
-  const pipes: number[] = [];
-  for (let index = 0; index < line.length; index++) {
-    if (line[index] === "|" && line[index - 1] !== "\\") pipes.push(index);
-  }
-  if (pipes.length === 0) return [];
-  const start = line.search(/\S/);
-  const end = line.replace(/\s+$/, "").length;
-  const bounds = [...pipes];
-  if (pipes[0] !== start) bounds.unshift(start - 1);
-  if (pipes[pipes.length - 1] !== end - 1) bounds.push(end);
-  const ranges: { from: number; to: number }[] = [];
-  for (let index = 0; index + 1 < bounds.length; index++) {
-    ranges.push({
-      from: from + bounds[index] + 1,
-      to: from + bounds[index + 1],
-    });
-  }
-  return ranges;
-}
-
-/// 装飾の名前 → 付ける印。Lezer のノード名で引く。
-const STYLES: Record<string, Omit<Run, "text"> | undefined> = {
-  StrongEmphasis: { bold: true },
-  Emphasis: { italic: true },
-  Strikethrough: { strike: true },
-  InlineCode: { code: true },
-  Link: {}, // 行き先は linkTarget が読む
-};
-
-/// 別のブロックとして拾うもの（本文には混ぜない）。
-const SKIP = new Set(["BulletList", "OrderedList", "FencedCode", "CodeBlock"]);
-
-function linkTarget(text: string, node: SyntaxNode): string | undefined {
-  const url = node.getChild("URL");
-  return url ? text.slice(url.from, url.to) : undefined;
-}
-
-/// 改行を空白に畳み、両端を落とし、同じ装飾の隣どうしを繋ぐ。
-/// **途中の空白は残す**（`a **b** c` の空白が消えると語が繋がる）。
-/// 表のセルの改行は書いた改行なので残す。終わりの 1 つだけ落とす（ADR-0028 の追記）
-function tidy(runs: Run[], keepBreaks = false): Run[] {
-  const folded = runs
-    .map((run) =>
-      keepBreaks ? run : { ...run, text: run.text.replace(/\s*\n\s*/g, " ") },
-    )
-    .filter((run) => run.text !== "");
-  const merged: Run[] = [];
-  for (const run of folded) {
-    const last = merged[merged.length - 1];
-    if (last && sameStyle(last, run)) last.text += run.text;
-    else merged.push({ ...run });
-  }
-  if (merged.length > 0) {
-    const first = merged[0];
-    const last = merged[merged.length - 1];
-    if (keepBreaks) {
-      for (const run of merged) {
-        run.text = run.text.replace(/[ \t]*\n[ \t]*/g, "\n");
-      }
-      first.text = first.text.replace(/^[ \t]+/, "");
-      last.text = last.text.replace(/[ \t]+$/, "").replace(/\n$/, "");
-    } else {
-      first.text = first.text.replace(/^\s+/, "");
-      last.text = last.text.replace(/\s+$/, "");
-    }
-  }
-  return merged.filter((run) => run.text !== "");
-}
-
-/// 記号を外した本文（題名・発表者ノート用。装飾は持たない）。
-function plain(text: string, node: SyntaxNode): string {
-  const drops: [number, number][] = [];
-  // HTMLTag: 見出しの色 span は本文側では色になるが、題では生の `<span …>` が
-  // 載っていた（レビュー 2026-09-24 / 21-3）。題は装飾を持たないので落とす
-  const skip = new Set([
-    "BulletList",
-    "OrderedList",
-    "FencedCode",
-    "CodeBlock",
-    "HTMLTag",
-  ]);
-  node.cursor().iterate((child) => {
-    if (child.from === node.from && child.to === node.to) return true;
-    if (skip.has(child.name)) {
-      drops.push([child.from, child.to]);
-      return false;
-    }
-    if (MARKS.has(child.name)) {
-      drops.push([child.from, child.to]);
-      return false;
-    }
-    return true;
-  });
-  drops.sort((a, b) => a[0] - b[0]);
-  let out = "";
-  let pos = node.from;
-  for (const [from, to] of drops) {
-    if (to <= pos) continue;
-    if (from > pos) out += text.slice(pos, from);
-    pos = Math.max(pos, to);
-  }
-  out += text.slice(pos, node.to);
-  return out
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .join(" ")
-    .trim();
 }
 
 /// Mermaid の図を指す画像の url の頭。`mermaid:<ソース>` の形で、書き出し側が

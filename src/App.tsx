@@ -2489,6 +2489,7 @@ function App() {
               onReset={resetPreferences}
               onClose={closeDialog}
               noteText={noteText}
+              resolveEmbeds={resolveEmbeds}
               historyUsage={loadHistoryUsage}
               installedModels={loadInstalledModels}
               qiitaToken={QIITA_TOKEN}

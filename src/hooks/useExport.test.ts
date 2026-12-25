@@ -28,6 +28,7 @@ vi.mock("../lib/svg-png", async (importOriginal) => ({
   rasterizeForPptx: vi.fn(async (url: string | null) => url),
 }));
 
+import JSZip from "jszip";
 import * as ipc from "../lib/ipc";
 import * as svgPng from "../lib/svg-png";
 import { DEFAULT_SETTINGS } from "../lib/settings";
@@ -185,6 +186,37 @@ describe("useExport", () => {
       "data:image/jpeg;base64,AA==",
     );
     expect(mocked.exportWriteBinary).toHaveBeenCalled();
+  });
+});
+
+describe("useExport: 埋め込んだノート（33-8）", () => {
+  const resolveEmbeds = vi.fn();
+  beforeEach(() => {
+    mocked.readNote.mockResolvedValue("## 題\n\n![[部品]]\n");
+    resolveEmbeds.mockResolvedValue(
+      new Map([["部品", "子の本文\n\n```js\nconst a = 1;\n```\n"]]),
+    );
+  });
+
+  test("test_PowerPoint_にも中身を展開する", async () => {
+    mocked.saveTo.mockResolvedValue("/out/題.pptx");
+    const given = input({ resolveEmbeds });
+    const { result } = renderHook(() => useExport(given));
+    await act(() => result.current.handleExportPptx());
+    const [, data] = mocked.exportWriteBinary.mock.calls[0];
+    const zip = await JSZip.loadAsync(data, { base64: true });
+    const xml = await zip.file("ppt/slides/slide1.xml")!.async("string");
+    expect(xml).toContain("子の本文");
+    expect(xml).not.toContain("![[");
+  });
+
+  test("test_埋め込みの中のコードにも色を付ける", async () => {
+    mocked.saveTo.mockResolvedValue("/out/題.html");
+    const given = input({ resolveEmbeds });
+    const { result } = renderHook(() => useExport(given));
+    await act(() => result.current.handleExport());
+    const [, html] = mocked.exportWrite.mock.calls[0];
+    expect(html).toContain('<span class="tok-keyword">const</span>');
   });
 });
 

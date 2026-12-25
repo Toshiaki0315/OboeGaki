@@ -52,10 +52,14 @@ export type Preview = {
 const MAX_PAGES = 5;
 
 /// Markdown と設定から、画面に出す枠を作る。
-export function previewOf(markdown: string, settings: PptxSettings): Preview {
+export function previewOf(
+  markdown: string,
+  settings: PptxSettings,
+  embeds?: ReadonlyMap<string, string>,
+): Preview {
   const sheet = slideMetrics(settings);
   // Mermaid は図（画像）として置く（書き出しと同じ）
-  const deck = buildDeck(markdown, settings, sheet);
+  const deck = buildDeck(markdown, settings, sheet, undefined, embeds);
   const pages: PreviewPage[] = [];
   if (deck.title || deck.subtitle) {
     pages.push({

@@ -22,6 +22,7 @@ import {
   type PatchPptx,
 } from "./PptxSections";
 import { buildDeck } from "../lib/slide-split";
+import { useLatest } from "../hooks/useLatest";
 import { NumberField } from "./NumberField";
 
 export type PptxPreferencesProps = {
@@ -33,6 +34,8 @@ export type PptxPreferencesProps = {
   onResetPptxSettings: () => void;
   /// 開いているノートの本文を返す。開いていなければ null
   noteText: (() => string) | null;
+  /// 埋め込み `![[…]]` の中身。下絵と見張りを書き出しと同じ姿にする（33-8）
+  resolveEmbeds: (text: string) => Promise<Map<string, string>>;
 };
 
 export function PptxPreferences({
@@ -43,7 +46,22 @@ export function PptxPreferences({
   onChangePptxSettings,
   onResetPptxSettings,
   noteText,
+  resolveEmbeds,
 }: PptxPreferencesProps) {
+  // 埋め込みの中身はファイルから読むので、下絵より遅れて届く。読めなければ字のまま
+  const [embeds, setEmbeds] = useState<Map<string, string>>();
+  const resolve = useLatest(resolveEmbeds);
+  useEffect(() => {
+    let open = true;
+    void resolve
+      .current(noteText?.() ?? "")
+      .then((found) => open && found.size > 0 && setEmbeds(found))
+      .catch(() => undefined);
+    return () => {
+      open = false;
+    };
+  }, [noteText, resolve]);
+
   /// 組の中の 1 項目を差し替える（20 か所で `{ group: { ...pptxSettings.group, k } }`
   /// を書いていた。19-4）
   const patch: PatchPptx = (group, part) =>
@@ -67,13 +85,13 @@ export function PptxPreferences({
     const text = noteText();
     if (!text.trim()) return null;
     const metrics = slideMetrics(pptxSettings);
-    const deck = buildDeck(text, pptxSettings, metrics);
+    const deck = buildDeck(text, pptxSettings, metrics, undefined, embeds);
     return overflowingSlides(
       deck,
       metrics,
       pptxSettings.decoration.codeLanguageLabel,
     );
-  }, [noteText, pptxSettings]);
+  }, [noteText, pptxSettings, embeds]);
 
   /// 「載らなかった本文を残す」の切り替え（CFG-60 / CFG-62）。
   ///
@@ -103,8 +121,8 @@ export function PptxPreferences({
       ? (noteText?.() ?? "")
       : SAMPLE_DECKS[previewSample].markdown;
     if (!source.trim()) return null;
-    return previewOf(source, previewSettings);
-  }, [previewSettings, previewOwn, previewSample, noteText]);
+    return previewOf(source, previewSettings, previewOwn ? embeds : undefined);
+  }, [previewSettings, previewOwn, previewSample, noteText, embeds]);
   /// いま見せる枚（無いこともある。空のノート）
   const page = preview?.pages[Math.min(previewPage, preview.pages.length - 1)];
 

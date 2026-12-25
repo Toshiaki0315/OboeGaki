@@ -24,6 +24,7 @@ function setup(over: Partial<PreferencesProps> = {}) {
     onReset: vi.fn(),
     onClose: vi.fn(),
     noteText: null,
+    resolveEmbeds: async () => new Map(),
     historyUsage: () => Promise.resolve(2048),
     installedModels: () => Promise.resolve(["gemma3:4b"]),
     qiitaToken: {

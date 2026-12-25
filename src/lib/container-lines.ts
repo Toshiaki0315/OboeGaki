@@ -23,19 +23,12 @@ function mayHaveContainers(text: string): boolean {
   return text.includes(":::") || /^<(?:div|p)\s/im.test(text);
 }
 
-/// 本文の行と、囲みを見るときに飛ばす行（コード・数式ブロックの中。リストや
-/// 引用の中のものも含む）
-export function containersOf(text: string): {
-  lines: string[];
-  verbatim: Set<number>;
-  containers: ColonContainer[];
-} {
-  const lines = text.split("\n");
+/// 字のまま読まれる行（コード・数式ブロックの中。リストや引用の中のものも含む）
+export function verbatimLines(text: string): Set<number> {
   const verbatim = new Set<number>();
-  if (!mayHaveContainers(text)) return { lines, verbatim, containers: [] };
   const starts: number[] = [];
   let offset = 0;
-  for (const line of lines) {
+  for (const line of text.split("\n")) {
     starts.push(offset);
     offset += line.length + 1;
   }
@@ -59,6 +52,20 @@ export function containersOf(text: string): {
       return false;
     },
   });
+  return verbatim;
+}
+
+/// 本文の行と、囲みを見るときに飛ばす行（verbatimLines）
+export function containersOf(text: string): {
+  lines: string[];
+  verbatim: Set<number>;
+  containers: ColonContainer[];
+} {
+  const lines = text.split("\n");
+  if (!mayHaveContainers(text)) {
+    return { lines, verbatim: new Set(), containers: [] };
+  }
+  const verbatim = verbatimLines(text);
   const containers = colonContainers(lines, (index) => verbatim.has(index));
   return { lines, verbatim, containers };
 }

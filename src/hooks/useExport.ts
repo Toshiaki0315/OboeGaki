@@ -129,11 +129,20 @@ export function useExport(input: ExportInput) {
 
   // HTML 書き出し（ADR-0007 の CM6 版）。画像は data URL に埋め込んで
   // 1 ファイルで持ち運べる形にする
+  /// 本文と、埋め込んだノートの中身。図とコードの色は埋め込みの中も要る（33-8。
+  /// 以前は本文しか見ず、埋め込みの中の図がコードのまま出た）
+  async function withEmbedded(text: string) {
+    const embeds = await latest.current.resolveEmbeds(text);
+    return { embeds, texts: [text, ...embeds.values()] };
+  }
+
   /// 図を先に描く（描画は非同期。書き出しにも印刷にも SVG を埋める）。
-  async function drawDiagrams(text: string): Promise<Map<string, string>> {
+  async function drawDiagrams(
+    texts: readonly string[],
+  ): Promise<Map<string, string>> {
     const { diagramTheme } = latest.current;
     const diagrams = new Map<string, string>();
-    for (const code of collectMermaid(text)) {
+    for (const code of texts.flatMap(collectMermaid)) {
       const svg = await renderMermaid(code, diagramTheme);
       if (svg) diagrams.set(code, svg);
     }
@@ -142,9 +151,11 @@ export function useExport(input: ExportInput) {
 
   /// Mermaid を PNG にする（PowerPoint 用。要望 2026-09-08）。**紙の上の図は
   /// 明るいテーマで描く** — アプリがダークでも紙は白地
-  async function drawDiagramPngs(text: string): Promise<Map<string, string>> {
+  async function drawDiagramPngs(
+    texts: readonly string[],
+  ): Promise<Map<string, string>> {
     const drawn = new Map<string, string>();
-    for (const code of collectMermaid(text)) {
+    for (const code of texts.flatMap(collectMermaid)) {
       const svg = await renderMermaid(code, "light");
       const png = svg ? await svgToPng(svg) : null;
       if (png) drawn.set(code, png);
@@ -153,9 +164,11 @@ export function useExport(input: ExportInput) {
   }
 
   /// コードを先に色分けする（パーサの読み込みが非同期。TASKS 4-4）。
-  async function colorCode(text: string): Promise<Map<string, string>> {
+  async function colorCode(
+    texts: readonly string[],
+  ): Promise<Map<string, string>> {
     const colored = new Map<string, string>();
-    for (const block of collectCodeBlocks(text)) {
+    for (const block of texts.flatMap(collectCodeBlocks)) {
       const html = await highlightCodeHtml(block.code, block.info);
       if (html) colored.set(codeKey(block.info, block.code), html);
     }
@@ -202,11 +215,12 @@ export function useExport(input: ExportInput) {
       onStatus("印刷の窓の左下［PDF］から「PDF として保存」を選べます");
     }
     const text = await readNote(vaultRoot, currentPath);
+    const { embeds, texts } = await withEmbedded(text);
     const body = renderBody(
       text,
-      await drawDiagrams(text),
-      await colorCode(text),
-      await latest.current.resolveEmbeds(text),
+      await drawDiagrams(texts),
+      await colorCode(texts),
+      embeds,
     );
     setPrintBody({ html: await embedImages(body, vaultRoot), at: Date.now() });
   }
@@ -227,13 +241,14 @@ export function useExport(input: ExportInput) {
     if (!target) return;
     onStatus("Word を組んでいます…");
     try {
+      const { embeds, texts } = await withEmbedded(text);
       const data = await buildDocx(text, {
         title,
         // Word は PNG / JPEG / GIF / BMP しか受けない。SVG と WebP は PNG に（21-2）
         resolveImage: (url) =>
           imageSource(vaultRoot, url).then(rasterizeForDocx),
-        diagrams: await drawDiagramPngs(text),
-        embeds: await latest.current.resolveEmbeds(text),
+        diagrams: await drawDiagramPngs(texts),
+        embeds,
         bodyFont: settings.bodyFont,
         monoFont: settings.monoFont,
       });
@@ -266,9 +281,14 @@ export function useExport(input: ExportInput) {
       // 収まらないぶんは次の枚へ送る（CFG-46）。**測ってから割る**ので、
       // 見張り（下）は割ったあとの姿を見ることになる
       // Mermaid は図（画像）として置く。描けなかった図はコードのまま
-      const diagrams = await drawDiagramPngs(text);
-      const deck = buildDeck(text, pptxSettings, metrics, (source) =>
-        diagrams.has(source),
+      const { embeds, texts } = await withEmbedded(text);
+      const diagrams = await drawDiagramPngs(texts);
+      const deck = buildDeck(
+        text,
+        pptxSettings,
+        metrics,
+        (source) => diagrams.has(source),
+        embeds,
       );
       // 書き出し前チェック（CFG-70）。**測り方は近似**なので、止めるのは
       // 「厳格」を選んだときだけ。ふだんは知らせて先へ進む
@@ -421,13 +441,14 @@ export function useExport(input: ExportInput) {
     if (!(await settled("書き出し"))) return; // 保存前の本文を書き出さない
     const text = await readNote(vaultRoot, currentPath);
     const title = noteStem(currentPath);
+    const { embeds, texts } = await withEmbedded(text);
     const html = await embedImages(
       renderHtml(
         text,
         title,
-        await drawDiagrams(text),
-        await colorCode(text),
-        await latest.current.resolveEmbeds(text),
+        await drawDiagrams(texts),
+        await colorCode(texts),
+        embeds,
       ),
       vaultRoot,
     );
