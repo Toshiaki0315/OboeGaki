@@ -126,6 +126,33 @@ describe("列を足す", () => {
   });
 });
 
+describe("リストの頭に直接書いた表（33-1）", () => {
+  // 印（`- ` `1. `）はセルではない
+  const table = (header: string) => `${header}\n  | --- | --- |\n  | 1 | 2 |`;
+
+  test("test_見出しの最後のセルで_Tab_を押すと_印を残して列が増える", () => {
+    expect(press(tableNextCell, table("- | a | b｜ |"))).toBe(
+      "- | a | b | ｜ |\n  | --- | --- | --- |\n  | 1 | 2 |  |",
+    );
+  });
+
+  test("test_見出しで_Enter_を押すと_見出しと同じ列数の行が増える", () => {
+    expect(press(tableEnter, table("- | a | b｜ |"))).toBe(
+      "- | a | b |\n  | --- | --- |\n  | ｜ |  |\n  | 1 | 2 |",
+    );
+  });
+
+  test("test_先頭のセルから_Shift_Tab_で印へ戻らない", () => {
+    expect(press(tablePrevCell, table("- | a｜ | b |"))).toBeNull();
+  });
+
+  test("test_本体の先頭から_Shift_Tab_で見出しの最後のセルへ", () => {
+    expect(press(tablePrevCell, "- a | b\n  --- | ---\n  1｜ | 2")).toBe(
+      "- a | b｜\n  --- | ---\n  1 | 2",
+    );
+  });
+});
+
 describe("選択があるとき", () => {
   test("test_Enter_は選択を捨てて行を足さない（既定の置き換えに譲る）", () => {
     // input-assist の continueMarkup と同じ作法（選択があれば対象外）

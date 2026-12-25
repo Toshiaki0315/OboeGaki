@@ -31,6 +31,8 @@ type TableRows = {
   first: number;
   last: number;
   delimiter: number;
+  /// 見出しの行で表が始まるまでの頭（リストの印を含む。33-1）
+  headerPrefix: string;
 };
 
 /// カーソルの行を含む表。無ければ null
@@ -40,7 +42,8 @@ function tableAt(state: EditorState, pos: number): TableRows | null {
   ).resolveInner(pos, -1);
   while (node && node.name !== "Table") node = node.parent;
   if (!node) return null;
-  const first = state.doc.lineAt(node.from).number;
+  const header = state.doc.lineAt(node.from);
+  const first = header.number;
   // 表の終わりが行末の改行を含むことがあるので、1 つ戻す
   const endLine = state.doc.lineAt(Math.max(node.from, node.to - 1)).number;
   let delimiter = -1;
@@ -51,14 +54,22 @@ function tableAt(state: EditorState, pos: number): TableRows | null {
     }
   }
   if (delimiter < 0) return null;
-  return { first, last: endLine, delimiter };
+  const headerPrefix = state.sliceDoc(header.from, node.from);
+  return { first, last: endLine, delimiter, headerPrefix };
+}
+
+/// 表のこの行の頭。リストの印が乗るのは見出しの行だけ（33-1）
+function prefixIn(table: TableRows, line: Line): string {
+  return line.number === table.first
+    ? table.headerPrefix
+    : rowPrefix(line.text);
 }
 
 /// 行の中のセル。`\|` は区切りにしない。先頭・末尾に縦棒が無い書き方も受ける
-export function cellsOf(line: Line): Cell[] {
+function cellsOf(table: TableRows, line: Line): Cell[] {
   const text = line.text;
-  // 引用の頭（`> `）はセルではない。そこから先だけを見る
-  const prefixLength = rowPrefix(text).length;
+  // 引用の頭（`> `）とリストの印はセルではない。そこから先だけを見る
+  const prefixLength = prefixIn(table, line).length;
   const pipes: number[] = [];
   for (let index = prefixLength; index < text.length; index++) {
     if (text[index] === "|" && text[index - 1] !== "\\") pipes.push(index);
@@ -121,7 +132,7 @@ export const tableEnter: StateCommand = ({ state, dispatch }) => {
   const table = tableAt(state, head);
   if (!table) return false;
   const line = state.doc.lineAt(head);
-  const cells = cellsOf(line);
+  const cells = cellsOf(table, line);
   if (cells.length === 0) return false;
   const isBody = line.number > table.delimiter;
   if (isBody && cells.every((cell) => cell.from === cell.to)) {
@@ -151,11 +162,11 @@ function addColumn(
   let caret = -1;
   for (let number = table.first; number <= table.last; number++) {
     const line = state.doc.line(number);
-    const cells = cellsOf(line);
+    const cells = cellsOf(table, line);
     if (cells.length === 0) continue;
     const texts = cells.map((cell) => state.sliceDoc(cell.from, cell.to));
     texts.push(number === table.delimiter ? "---" : "");
-    const rebuilt = `${rowPrefix(line.text)}| ${texts.join(" | ")} |`;
+    const rebuilt = `${prefixIn(table, line)}| ${texts.join(" | ")} |`;
     changes.push({ from: line.from, to: line.to, insert: rebuilt });
     if (number === table.first) {
       caret = line.from + rebuilt.length - 2; // 新しい見出しのセル（` |` の手前）
@@ -180,7 +191,7 @@ export const tableNextCell: StateCommand = ({ state, dispatch }) => {
   const table = tableAt(state, head);
   if (!table) return false;
   const line = state.doc.lineAt(head);
-  const cells = cellsOf(line);
+  const cells = cellsOf(table, line);
   if (cells.length === 0) return false;
   const index = cells.findIndex((cell) => head <= cell.bound);
   const current = index < 0 ? cells.length - 1 : index;
@@ -201,7 +212,7 @@ export const tableNextCell: StateCommand = ({ state, dispatch }) => {
   if (next > table.last) {
     return insertRowAfter(state, line, cells.length, dispatch);
   }
-  const target = cellsOf(state.doc.line(next));
+  const target = cellsOf(table, state.doc.line(next));
   if (target.length === 0) return false;
   dispatch(
     state.update({
@@ -219,7 +230,7 @@ export const tablePrevCell: StateCommand = ({ state, dispatch }) => {
   const table = tableAt(state, head);
   if (!table) return false;
   const line = state.doc.lineAt(head);
-  const cells = cellsOf(line);
+  const cells = cellsOf(table, line);
   if (cells.length === 0) return false;
   const index = cells.findIndex((cell) => head <= cell.bound);
   const current = index < 0 ? cells.length - 1 : index;
@@ -235,7 +246,7 @@ export const tablePrevCell: StateCommand = ({ state, dispatch }) => {
   let prev = line.number - 1;
   if (prev === table.delimiter) prev--;
   if (prev < table.first) return false;
-  const target = cellsOf(state.doc.line(prev));
+  const target = cellsOf(table, state.doc.line(prev));
   if (target.length === 0) return false;
   dispatch(
     state.update({

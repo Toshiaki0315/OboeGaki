@@ -141,11 +141,11 @@ describe("表を離れたら整える（tableAutoFormat）", () => {
   const TABLE = "|a|bb|\n|-|-|\n|ccc|d|\n\nあと";
 
   /// 表の中にカーソルを置いた view から、表の外（「あと」）へ動かす
-  async function leaveTable(readOnly: boolean): Promise<string> {
+  async function leaveTable(readOnly: boolean, doc = TABLE): Promise<string> {
     const view = new EditorView({
       state: EditorState.create({
-        doc: TABLE,
-        selection: { anchor: 1 },
+        doc,
+        selection: { anchor: doc.indexOf("a") },
         extensions: [
           LANG,
           tableAutoFormat,
@@ -154,7 +154,7 @@ describe("表を離れたら整える（tableAutoFormat）", () => {
       }),
       parent: document.body,
     });
-    view.dispatch({ selection: { anchor: TABLE.length } });
+    view.dispatch({ selection: { anchor: doc.length } });
     await Promise.resolve();
     const text = view.state.doc.toString();
     view.destroy();
@@ -169,4 +169,25 @@ describe("表を離れたら整える（tableAutoFormat）", () => {
     // 前の版や埋め込みを見ているだけで、本文が書き換わってはいけない
     expect(await leaveTable(true)).toBe(TABLE);
   });
+
+  test.each([
+    ["- |a|b|\n  |-|-|\n  |1|2|", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |"],
+    [
+      "1. |a|b|\n   |-|-|\n   |1|2|",
+      "1. | a | b |\n   | --- | --- |\n   | 1 | 2 |",
+    ],
+    [
+      "> - |a|b|\n>   |-|-|\n>   |1|2|",
+      "> - | a | b |\n>   | --- | --- |\n>   | 1 | 2 |",
+    ],
+    ["- a|b\n  -|-\n  1|2", "- | a | b |\n  | --- | --- |\n  | 1 | 2 |"],
+  ])(
+    "test_リストの頭に直接書いた表は_印をセルにしない（33-1）: %j",
+    async (table, expected) => {
+      // 印（`- ` `1. `）までセルに数えると、リストが壊れて Cmd+Z でも戻らない
+      expect(await leaveTable(false, `${table}\n\nあと`)).toBe(
+        `${expected}\n\nあと`,
+      );
+    },
+  );
 });

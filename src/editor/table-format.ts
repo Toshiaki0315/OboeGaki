@@ -57,8 +57,7 @@ export function splitCells(body: string): string[] {
 
 type Row = { prefix: string; cells: string[] };
 
-function splitRow(line: string): Row {
-  const prefix = PREFIX_RE.exec(line)?.[0] ?? "";
+function splitRow(line: string, prefix = rowPrefix(line)): Row {
   let body = line.slice(prefix.length).trim();
   if (body.startsWith("|")) body = body.slice(1);
   if (body.endsWith("|") && !body.endsWith(ESCAPED_PIPE)) {
@@ -72,7 +71,9 @@ export function isDelimiterRow(line: string): boolean {
   return isDelimiter(line);
 }
 
-/// 行の頭の引用記号ぶん（`> ` など）。新しい行を足すとき同じ頭を付ける
+/// 行の頭の引用記号ぶん（`> ` など）。新しい行を足すとき同じ頭を付ける。
+/// **見出しの行には使わない** — リストの頭に直接書いた表（`- | a | b |`）では、
+/// 印が頭に入らずセルに数えられてしまう。見出しの頭は構文木の表の始まりで決める
 export function rowPrefix(line: string): string {
   return PREFIX_RE.exec(line)?.[0] ?? "";
 }
@@ -86,12 +87,18 @@ function isDelimiter(line: string): boolean {
 }
 
 /// 表のソースを整える（区切りと列数だけ。**桁は揃えない**）。表でなければ null。
-export function formatTable(lines: readonly string[]): string[] | null {
+/// `headerPrefix` は見出しの行で表が始まるまでの頭（リストの印を含む。33-1）
+export function formatTable(
+  lines: readonly string[],
+  headerPrefix?: string,
+): string[] | null {
   if (lines.length < 2) return null;
   const delimiterIndex = lines.findIndex(isDelimiter);
   if (delimiterIndex <= 0) return null;
 
-  const rows = lines.map(splitRow);
+  const rows = lines.map((line, index) =>
+    splitRow(line, index === 0 ? headerPrefix : undefined),
+  );
   const columns = Math.max(...rows.map((row) => row.cells.length));
   const alignments = rows[delimiterIndex].cells.map(
     (cell): Alignment => tableAlign(cell) ?? "none",
@@ -158,6 +165,7 @@ export function insertTableAt(
 }
 
 /// 表の範囲をまとめて置き換える変更を作る。既に揃っていれば null。
+/// `zone.from` は表そのものの始まり（行の頭ではない）
 export function formatTableChange(
   state: EditorState,
   zone: { from: number; to: number },
@@ -168,7 +176,7 @@ export function formatTableChange(
   for (let n = first.number; n <= last.number; n++) {
     lines.push(state.doc.line(n).text);
   }
-  const formatted = formatTable(lines);
+  const formatted = formatTable(lines, state.sliceDoc(first.from, zone.from));
   if (!formatted) return null;
   const insert = formatted.join("\n");
   const current = state.sliceDoc(first.from, last.to);
