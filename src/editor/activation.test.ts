@@ -144,8 +144,19 @@ describe("activationAt", () => {
     });
   });
 
+  test("test_%_で書いた名前は_字に戻して開く（34-15）", () => {
+    const file = (url: string) => at(`[x](${url})`, 1)?.payload;
+    expect(file("attachments/%E4%BC%9A%E8%AD%B0%20(1).pdf")).toBe(
+      "attachments/会議 (1).pdf",
+    );
+    // 戻せない `%` は、書いてあるとおりの名前
+    expect(file("attachments/100%.pdf")).toBe("attachments/100%.pdf");
+  });
+
   test("添付の外を指す相対パスは開かない", () => {
     for (const url of [
+      "attachments/%2e%2e/a.mp4",
+      "attachments/..%2Fa.mp4",
       "../attachments/a.mp4",
       "/etc/hosts",
       "attachments/../a.mp4",

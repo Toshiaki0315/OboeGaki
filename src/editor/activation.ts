@@ -25,10 +25,20 @@ export type Activation =
 // ブラウザへ渡すものではない（参照実装 _is_openable と同じ）
 const ALLOWED_SCHEMES = /^(https?:\/\/|mailto:)/i;
 
+/// `%20` などを字に戻す（34-15）。画像は ipc-assets が同じことをする。戻せない `%`
+/// （`100%.pdf`）は書いてあるとおりの名前
+function decoded(url: string): string {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+}
+
 /// 添付（`attachments/…`）だけは保管フォルダの中でも開く（録音を聞き直す。ADR-0070）。
-/// 外へ出る `..` は通さない。**開いてよい種類かは Rust が拡張子で決める**（attachment_open）
+/// 外へ出る `..` は通さない（`%2e%2e` も。字に戻してから見る）。**開いてよい種類かは Rust が拡張子で決める**（attachment_open）
 function attachmentOf(url: string): string | null {
-  const bare = url.replace(/^<(.*)>$/, "$1");
+  const bare = decoded(url.replace(/^<(.*)>$/, "$1"));
   if (!bare.startsWith("attachments/")) return null;
   if (bare.split("/").some((part) => part === ".." || part === "")) return null;
   return bare;

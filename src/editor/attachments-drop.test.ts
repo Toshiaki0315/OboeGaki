@@ -7,7 +7,8 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { dropFiles } from "./attachments";
+import { attachmentEvents, dropFiles } from "./attachments";
+import { csvDropEvents } from "./csv-drop";
 
 let view: EditorView | null = null;
 afterEach(() => {
@@ -55,6 +56,43 @@ describe("dropFiles", () => {
     await flush();
     expect(save).not.toHaveBeenCalled();
     expect(cm.state.doc.toString()).toBe("本文");
+  });
+
+  // dispatch は読むだけの設定では止まらない。参照ペインの表示だけが変わっていた（34-16）
+  test("test_読むだけのペインには_画像も表も入れない", async () => {
+    const save = vi.fn(async () => "![](attachments/a.png)");
+    view = new EditorView({
+      state: EditorState.create({
+        doc: "本文\n",
+        extensions: [
+          EditorState.readOnly.of(true),
+          csvDropEvents(),
+          attachmentEvents(save),
+        ],
+      }),
+      parent: document.body,
+    });
+    view.posAtCoords = () => 0;
+    const csv = new File(["a,b\n1,2\n"], "表.csv", { type: "text/csv" });
+    for (const [type, files] of [
+      ["drop", [csv]],
+      ["drop", [png()]],
+      ["paste", [png()]],
+    ] as const) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, {
+        dataTransfer: { files },
+        clipboardData: { files },
+      });
+      view.contentDOM.dispatchEvent(event);
+      // 既定の動作（WebView がファイルそのものを開く）は止める
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(dropFiles(view, [png()], null, save)).toBe(true);
+    await flush();
+    await flush();
+    expect(view.state.doc.toString()).toBe("本文\n");
+    expect(save).not.toHaveBeenCalled();
   });
 
   test("test_保存できなかったぶんは本文に何も入れない", async () => {

@@ -27,7 +27,8 @@ export function sectionOf(text: string, heading: string): string | null {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (step(line) !== "text") continue;
-    const found = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    // 閉じの `#` は前に空白が要る（CommonMark）。`## C#` の題は `C#`（34-13）
+    const found = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
     if (!found) continue;
     if (start < 0) {
       if (found[2].trim().toLowerCase() === wanted) {

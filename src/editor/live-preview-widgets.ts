@@ -179,6 +179,16 @@ export const REMOTE_RE = /^(https?:|data:)/i;
 /// 本文の画像。`![説明](…)` の説明は画像の下にキャプションとして出し、
 /// 載せたときの Tip にも入れる（要望 2026-09-08。PPTX 書き出しの「画像の
 /// 下に説明を出す」と同じ見せ方）。テストのために export する。
+/// 画面に出ている画像の枠 → 読み直して描く手続き（34-17）
+const painters = new WeakMap<Element, () => void>();
+
+/// `root` の中に出ている画像を読み直す。絵が変わっていなければ何もしない
+export function repaintImages(root: ParentNode): void {
+  for (const holder of root.querySelectorAll(".cm-image-widget")) {
+    painters.get(holder)?.();
+  }
+}
+
 export class ImageWidget extends WidgetType {
   constructor(
     readonly url: string,
@@ -201,8 +211,12 @@ export class ImageWidget extends WidgetType {
     holder.className = "cm-image-widget";
     holder.textContent = this.alt || this.url; // 読み込めるまでの代役
     const resolve = view.state.facet(imageResolver);
-    void resolve(this.url).then((src) => {
-      if (!src) return; // 読めなければ代役の文字のまま
+    let painted: string | null = null;
+    const paint = async () => {
+      const src = await resolve(this.url);
+      // 読めなければ代役の文字（出ていた絵があれば、その絵）のまま
+      if (!src || src === painted) return;
+      painted = src;
       const image = document.createElement("img");
       image.src = src;
       image.alt = this.alt;
@@ -240,7 +254,9 @@ export class ImageWidget extends WidgetType {
       }
       // 画像の高さが後から確定するので、行レイアウトを測り直させる
       view.requestMeasure();
-    });
+    };
+    painters.set(holder, () => void paint());
+    void paint();
     return holder;
   }
 

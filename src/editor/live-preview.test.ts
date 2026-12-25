@@ -11,6 +11,7 @@ import {
 } from "@codemirror/state";
 import type { Decoration, DecorationSet } from "@codemirror/view";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
 import { FORMAT_COMMANDS } from "./format-commands";
 import {
   bulletGlyph,
@@ -2335,5 +2336,55 @@ describe("17-4 の残り（2026-09-17 に決めた）", () => {
     expect(
       hasLineClass(fenceOnly, doc.indexOf("z\n"), "cm-codeblock-line"),
     ).toBe(false);
+  });
+});
+
+// `***` は太字と斜体の両方（HTML・Word・参照実装と同じ）。太字だけになっていた（34-11）
+describe("三つ並べた * は太字と斜体（34-11）", () => {
+  test("test_画面の字に両方の飾りが付く", () => {
+    const doc = "前 ***強調*** 後";
+    const styles = new Map<string, string>();
+    highlightTree(
+      syntaxTree(stateOf(doc, 0)),
+      tagHighlighter([
+        { tag: tags.strong, class: "strong" },
+        { tag: tags.emphasis, class: "em" },
+      ]),
+      (from, to, classes) => void styles.set(doc.slice(from, to), classes),
+    );
+    const classes = [...styles].find(([text]) => text.includes("強調"))?.[1];
+    expect(classes?.split(" ").sort()).toEqual(["em", "strong"]);
+  });
+
+  test("test_表のセルでも両方の種類になる", () => {
+    const doc = "| A |\n| --- |\n| ***両方*** |\n\n他";
+    expect(tableWidgetOf(doc, doc.length)?.rows[0][0]).toEqual([
+      { text: "両方", kinds: ["strong", "em"] },
+    ]);
+  });
+});
+
+describe("リンクの題と参照の名前も隠す（34-14）", () => {
+  const shown = (doc: string) => {
+    let text = doc;
+    for (const { from, to } of decorationsOf(doc, doc.length)
+      .filter((deco) => deco.kind === "hide")
+      .sort((a, b) => b.from - a.from)) {
+      text = text.slice(0, from) + text.slice(to);
+    }
+    return text.split("\n")[0];
+  };
+  test("test_題は前の空白ごと隠す", () => {
+    expect(shown('前[表示](https://example.com "題")後\n\n他')).toBe(
+      "前表示後",
+    );
+  });
+  test("test_定義のある参照リンクは_字だけにする", () => {
+    const definition = "\n\n[Ref  A]: https://example.com\n\n他";
+    expect(shown(`前[甲][ref a]後${definition}`)).toBe("前甲後");
+    expect(shown(`前[Ref A][]後${definition}`)).toBe("前Ref A後");
+  });
+  test("test_定義の無い_甲_乙_は_書いた字を隠さない", () => {
+    expect(shown("前[甲][乙]後\n\n他")).toContain("[乙]");
   });
 });

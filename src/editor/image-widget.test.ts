@@ -6,7 +6,7 @@ import { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { markdown } from "@codemirror/lang-markdown";
 import { describe, expect, test, vi } from "vitest";
-import { ImageWidget, imageResolver } from "./live-preview";
+import { ImageWidget, imageResolver, repaintImages } from "./live-preview";
 
 /// 画像の解決だけを差し替えた最小の view
 function viewResolving(src: string | null): EditorView {
@@ -167,5 +167,31 @@ describe("ImageWidget を掴んで大きさを変える（6-8b）", () => {
       value: dom.querySelector("img"),
     });
     expect(widget.ignoreEvent(onImage)).toBe(false);
+  });
+});
+
+describe("描き直した画像を出し直す（34-17）", () => {
+  test("test_出ている絵を読み直し_変わっていれば差し替える", async () => {
+    let src = "data:image/png;base64,AA==";
+    const view = {
+      state: EditorState.create({
+        extensions: [imageResolver.of(async () => src)],
+      }),
+      requestMeasure() {},
+    } as unknown as EditorView;
+    const dom = new ImageWidget("attachments/a.png", "犬").toDOM(view);
+    document.body.append(dom);
+    await settle();
+    const first = dom.querySelector("img");
+    repaintImages(document);
+    await settle();
+    // 変わっていなければ触らない（ちらつかせない）
+    expect(dom.querySelector("img")).toBe(first);
+    src = "data:image/png;base64,BB==";
+    repaintImages(document);
+    await settle();
+    expect(dom.querySelector("img")?.src).toBe(src);
+    expect(dom.querySelectorAll("img")).toHaveLength(1);
+    dom.remove();
   });
 });

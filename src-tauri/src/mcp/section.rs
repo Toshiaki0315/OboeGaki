@@ -45,7 +45,12 @@ fn heading_of(line: &str) -> Option<(usize, String)> {
     if !rest.starts_with(' ') && !rest.starts_with('\t') {
         return None;
     }
-    Some((depth, rest.trim().trim_end_matches('#').trim().to_string()))
+    let rest = rest.trim();
+    // 閉じの `#` は前に空白が要る（CommonMark）。`## C#` の題は `C#`（34-13）
+    let bare = rest.trim_end_matches('#');
+    let closed = bare.is_empty() || bare.ends_with([' ', '\t']);
+    let title = if closed { bare.trim_end() } else { rest };
+    Some((depth, title.to_string()))
 }
 
 #[cfg(test)]

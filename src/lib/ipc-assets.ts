@@ -42,6 +42,12 @@ export async function saveAttachment(
 // invoke の往復を毎回払わない（参照実装 image_cache の役目）
 const imageCache = new Map<string, Promise<string | null>>();
 
+/// 控えを全部捨てる。画像は外のアプリで描き直されるので、覚えたままだと開き直すまで
+/// 古い絵が出る（34-17）。ウィンドウに戻ったときに呼ぶ（hooks/useFreshImages）
+export function forgetImages(): void {
+  imageCache.clear();
+}
+
 export function imageSource(root: string, url: string): Promise<string | null> {
   if (/^(https?:|data:)/i.test(url)) return Promise.resolve(null); // 遠隔は描かない
   let cleaned: string;

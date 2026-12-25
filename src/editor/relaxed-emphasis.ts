@@ -11,12 +11,13 @@
 // 検証: spikes/01-flanking/（参照実装オラクルと fixtures 段落 113/113 一致）
 
 import type { DelimiterType, MarkdownConfig } from "@lezer/markdown";
+import { tags } from "@lezer/highlight";
 
 const delimForLength: readonly (DelimiterType | null)[] = [
   null,
   { resolve: "Emphasis", mark: "EmphasisMark" }, // *em*
   { resolve: "StrongEmphasis", mark: "EmphasisMark" }, // **strong**
-  { resolve: "StrongEmphasis", mark: "EmphasisMark" }, // ***strong em***
+  { resolve: "StrongEm", mark: "EmphasisMark" }, // ***strong em***
 ];
 
 const ASTERISK = 42;
@@ -35,6 +36,14 @@ export function relaxedFlanking(
 }
 
 export const relaxedAsterisk: MarkdownConfig = {
+  // `***` は太字と斜体の両方（参照実装の STRONG_EM）。StrongEmphasis に寄せていたので、
+  // 画面と PowerPoint だけ太字になっていた（34-11）
+  defineNodes: [
+    {
+      name: "StrongEm",
+      style: { "StrongEm/...": [tags.strong, tags.emphasis] },
+    },
+  ],
   parseInline: [
     {
       name: "RelaxedAsteriskEmphasis",

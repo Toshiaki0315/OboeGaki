@@ -609,6 +609,13 @@ describe("表のセル（棚卸し 2026-09-17）", () => {
     );
   });
 
+  test("test_三つ並べた印は_太字と斜体の両方になる（34-11）", async () => {
+    const xml = await allSlides("## A\n\n***両方***の話\n");
+    const run = /<a:rPr([^>]*)>(?:(?!<\/a:r>).)*<a:t>両方<\/a:t>/s.exec(xml);
+    expect(run?.[1]).toContain('b="1"');
+    expect(run?.[1]).toContain('i="1"');
+  });
+
   test("test_セルの中のリンクは押せる（34-4）", async () => {
     const { zip, slide } = await open(
       "## A\n\n| [見出し](https://example.com/head) |\n| --- |\n| 前 [**表示**](https://example.com/body) |\n| <https://example.com/auto> |\n",

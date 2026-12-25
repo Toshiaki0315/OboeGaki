@@ -120,6 +120,7 @@ export function attachmentEvents(save: SaveAttachment): Extension {
       const files = Array.from(event.clipboardData?.files ?? []);
       if (!looksLikeAttachment(files)) return false;
       event.preventDefault();
+      if (view.state.readOnly) return true;
       const startDoc = view.state.doc;
       const captured = {
         from: view.state.selection.main.from,
@@ -156,6 +157,9 @@ export function dropFiles(
   save: SaveAttachment,
 ): boolean {
   if (!looksLikeAttachment(files)) return false;
+  // 読むだけのペインには入れない（34-16。dispatch は readOnly では止まらない）。
+  // 受け取ったことにして、WebView がファイルを開くのは止める
+  if (view.state.readOnly) return true;
   const startDoc = view.state.doc;
   const pos =
     (at ? view.posAtCoords(at) : null) ?? view.state.selection.main.head;

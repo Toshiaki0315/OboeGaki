@@ -250,48 +250,69 @@ function headLength(line: string): number {
   );
 }
 
-function indentList(forward: boolean): StateCommand {
-  return ({ state, dispatch }) => {
-    const range = state.selection.main;
-    const line = state.doc.lineAt(range.head);
-    if (fenceAround(state, line.from)) return false;
-    const marker = markerOf(line.text);
-    // 引用は対象外（リスト行だけ。それ以外は通常のタブ挿入に任せる）
-    if (!marker || marker.kind === "quote") return false;
+/// 選択に掛かるリストの項目（行番号。上から順）。選択が無ければカーソルの行だけ
+function pickedItems(state: EditorState): number[] {
+  const { from, to } = state.selection.main;
+  // 行を末尾の改行込みで選ぶと `to` は次の行頭に来る。その行は選んでいない
+  const atLineStart = to > from && state.doc.lineAt(to).from === to;
+  const last = state.doc.lineAt(atLineStart ? to - 1 : to).number;
+  const items: number[] = [];
+  for (let n = state.doc.lineAt(from).number; n <= last; n++) {
+    const line = state.doc.line(n);
     // 引用の中のリスト（`> - a`）は `>` の前に空白を足すことになるので、通常の
     // タブ挿入に譲る（引用の入れ子にはならない。再レビュー 2026-09-25 / 21-5）
-    if (quoteHead(line.text)) return false;
+    if (!markerOf(line.text) || quoteHead(line.text)) continue;
+    if (!fenceAround(state, line.from)) items.push(n);
+  }
+  return items;
+}
 
-    // 字下げを変えたあとの字面で、リスト全体の字下げと番号を整える（ADR-0066）。
+function indentList(forward: boolean): StateCommand {
+  return ({ state, dispatch }) => {
+    const items = pickedItems(state);
+    if (items.length === 0) return false;
+    // 上から順に書き換えていく字面。後の項目は、先に動いた項目を見て深さを決める
+    // （入れ子ごと選んで Tab を押すと、形を保って動く。34-12）
+    const [, bottom] = listBlockAround(state, items[items.length - 1]);
+    const lines = linesUpTo(state, bottom);
+    const put = (start: number, next: readonly string[]) =>
+      next.forEach((line, offset) => void (lines[start - 1 + offset] = line));
     // 1 つの取り消しで戻るよう、全部同じ transaction に載せる
-    const [start, end] = listBlockAround(state, line.number);
-    const before: string[] = [];
-    for (let n = start; n <= end; n++) before.push(state.doc.line(n).text);
-    const above = linesUpTo(state, line.number).slice(0, start - 1);
-    const settled = [...above, ...settleIndent(before)];
-    const at = line.number - 1;
-    const lead = forward ? deeperLead(settled, at) : shallowerLead(settled, at);
-    if (lead === null) return false;
-    settled[at] = lead + settled[at].trimStart();
-    // 振り直しで親の番号の桁が変わると、子の字下げも変わる
-    const after = settleIndent(
-      renumberList(settled.slice(start - 1)),
-      line.number - start,
-    );
-
     const changes: { from: number; to: number; insert: string }[] = [];
-    for (let n = start; n <= end; n++) {
-      const current = state.doc.line(n);
-      const next = after[n - start];
-      if (next === current.text) continue;
-      // 行頭（字下げ + 番号）だけを書き換える。本文はカーソルごと動かさない
-      const oldHead = headLength(current.text);
-      changes.push({
-        from: current.from,
-        to: current.from + oldHead,
-        insert: next.slice(0, next.length - (current.length - oldHead)),
-      });
+    let moved = false;
+    for (let index = 0; index < items.length;) {
+      // 字下げを変えたあとの字面で、リスト全体の字下げと番号を整える（ADR-0066）
+      const [start, end] = listBlockAround(state, items[index]);
+      put(start, settleIndent(lines.slice(start - 1, end)));
+      const shifted = new Set<number>();
+      for (; index < items.length && items[index] <= end; index++) {
+        const at = items[index] - 1;
+        const lead = forward ? deeperLead(lines, at) : shallowerLead(lines, at);
+        if (lead === null) continue; // これ以上浅くならない
+        lines[at] = lead + lines[at].trimStart();
+        shifted.add(at - (start - 1));
+      }
+      if (shifted.size === 0) continue;
+      moved = true;
+      // 振り直しで親の番号の桁が変わると、子の字下げも変わる
+      put(
+        start,
+        settleIndent(renumberList(lines.slice(start - 1, end)), shifted),
+      );
+      for (let n = start; n <= end; n++) {
+        const current = state.doc.line(n);
+        const next = lines[n - 1];
+        if (next === current.text) continue;
+        // 行頭（字下げ + 番号）だけを書き換える。本文はカーソルごと動かさない
+        const oldHead = headLength(current.text);
+        changes.push({
+          from: current.from,
+          to: current.from + oldHead,
+          insert: next.slice(0, next.length - (current.length - oldHead)),
+        });
+      }
     }
+    if (!moved) return false;
     dispatch(
       state.update({
         changes,
@@ -302,10 +323,10 @@ function indentList(forward: boolean): StateCommand {
   };
 }
 
-/// Tab: リスト項目を 1 段深くする。リスト行以外は通常のタブ挿入に任せる。
+/// Tab: 選んだリスト項目を 1 段深くする。リスト行以外は通常のタブ挿入に任せる。
 export const indentListMore: StateCommand = indentList(true);
 
-/// Shift+Tab: リスト項目を 1 段浅くする。
+/// Shift+Tab: 選んだリスト項目を 1 段浅くする。
 export const indentListLess: StateCommand = indentList(false);
 
 /// キーマップ。defaultKeymap より先に並べること（先勝ち）。

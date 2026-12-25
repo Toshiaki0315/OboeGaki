@@ -60,7 +60,9 @@ function titleOf(text: string): string {
 function fit(title: string): string {
   const cleaned = title.replace(BREAKS_LINK, "").replace(/\s+/g, " ").trim();
   if (!cleaned) return UNTITLED;
-  return cleaned.slice(0, MAX_TITLE_LENGTH).trim() || UNTITLED;
+  // 字で数える。UTF-16 の単位で切ると、境の絵文字が半分に割れる（34-20）
+  const cut = Array.from(cleaned).slice(0, MAX_TITLE_LENGTH).join("");
+  return cut.trim() || UNTITLED;
 }
 
 /// 既にある題名を避ける。解決と同じく大文字小文字を区別しない。

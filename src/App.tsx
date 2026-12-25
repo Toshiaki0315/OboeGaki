@@ -11,6 +11,7 @@ import { useAssistant } from "./hooks/useAssistant";
 import { useNoteSync } from "./hooks/useNoteSync";
 import { useCaptureShortcut } from "./hooks/useCaptureShortcut";
 import { useSearch } from "./hooks/useSearch";
+import { useFreshImages } from "./hooks/useFreshImages";
 import { useMcpHidden } from "./hooks/useMcpHidden";
 import { useLatest } from "./hooks/useLatest";
 import { useAppMenu } from "./hooks/useAppMenu";
@@ -234,6 +235,7 @@ function App() {
   const [status, setStatus] = useState("");
   // Claude（MCP）に渡さないもの。真実は `.mcp-ignore`（T1 と同じ構え）で、
   // ここはその写し（読み直しと付け外しは hooks/useMcpHidden）
+  useFreshImages();
   const { hidden: mcpHiddenList, setHidden: setMcpHiddenFlag } =
     useMcpHidden(vaultRoot);
   const editorRef = useRef<EditorHandle>(null);

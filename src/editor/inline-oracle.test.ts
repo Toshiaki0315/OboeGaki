@@ -51,7 +51,7 @@ function toSpan(node: SyntaxNode): Span | null {
   }
   let type: string;
   let markName: string;
-  if (node.name === "Emphasis" || node.name === "StrongEmphasis") {
+  if (/^(?:Emphasis|StrongEmphasis|StrongEm)$/.test(node.name)) {
     markName = "EmphasisMark";
     type = ""; // マーカー長で決める
   } else if (node.name in MARK_CHILD) {

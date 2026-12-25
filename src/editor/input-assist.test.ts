@@ -3,7 +3,8 @@
 
 import { describe, expect, test } from "vitest";
 import { continueMarkup, indentListLess, indentListMore } from "./input-assist";
-import { press } from "./test-utils";
+import { EditorState, type StateCommand } from "@codemirror/state";
+import { LANG, press } from "./test-utils";
 import { renderBody } from "../lib/export-html";
 
 describe("Enter の入力補助", () => {
@@ -274,5 +275,67 @@ describe("書き出しでも入れ子になる字下げ（33-3 / ADR-0066 の追
     expect(press(indentListMore, "- 甲\n - 乙\n- 丙\n- 丁｜")).toBe(
       "- 甲\n - 乙\n- 丙\n  - 丁｜",
     );
+  });
+});
+
+/// `［` から `］` までを選んで走らせ、結果の文書を返す（対象外なら null）
+function pressRange(command: StateCommand, marked: string): string | null {
+  const from = marked.indexOf("［");
+  const to = marked.indexOf("］") - 1;
+  const state = EditorState.create({
+    doc: marked.replace(/[［］]/g, ""),
+    selection: { anchor: from, head: to },
+    extensions: [LANG],
+  });
+  let result: string | null = null;
+  const handled = command({
+    state,
+    dispatch: (tr) => void (result = tr.newDoc.toString()),
+  });
+  return handled ? result : null;
+}
+
+// 選んでも最後の 1 行しか動かなかった（34-12）
+describe("選んだ項目をまとめて字下げする（34-12 / ADR-0066 の追記）", () => {
+  test("test_並んだ項目は_同じ段になる", () => {
+    expect(pressRange(indentListMore, "- 甲\n［- 乙\n- 丙］\n- 丁")).toBe(
+      "- 甲\n  - 乙\n  - 丙\n- 丁",
+    );
+    expect(pressRange(indentListLess, "- 甲\n［  - 乙\n  - 丙］")).toBe(
+      "- 甲\n- 乙\n- 丙",
+    );
+  });
+
+  test("test_入れ子ごと選ぶと_形を保って動く", () => {
+    const flat = "- 甲\n［- 乙\n  - 丙\n- 丁］";
+    const deep = "- 甲\n［  - 乙\n    - 丙\n  - 丁］";
+    expect(pressRange(indentListMore, flat)).toBe(deep.replace(/[［］]/g, ""));
+    expect(pressRange(indentListLess, deep)).toBe(flat.replace(/[［］]/g, ""));
+  });
+
+  test("test_番号は_入れ子を_1_から_親を続きから数え直す", () => {
+    expect(pressRange(indentListMore, "1. 甲\n［2. 乙\n3. 丙］\n4. 丁")).toBe(
+      "1. 甲\n   1. 乙\n   2. 丙\n2. 丁",
+    );
+  });
+
+  test("test_次の行の頭で終わる選択は_その行を動かさない", () => {
+    expect(pressRange(indentListMore, "- 甲\n［- 乙\n］- 丙")).toBe(
+      "- 甲\n  - 乙\n- 丙",
+    );
+  });
+
+  test("test_離れたリストは別々に数え_間の文とコードは動かさない", () => {
+    expect(
+      pressRange(
+        indentListMore,
+        "1. 甲\n［2. 乙\n\n文\n\n```\n- 例\n```\n\n1. 丙\n2. 丁］",
+      ),
+    ).toBe("1. 甲\n   1. 乙\n\n文\n\n```\n- 例\n```\n\n  1. 丙\n  2. 丁");
+  });
+
+  test("test_リストの無い選択は_通常のタブに任せる", () => {
+    expect(pressRange(indentListMore, "［文\n文］")).toBeNull();
+    expect(pressRange(indentListLess, "［- 甲\n- 乙］")).toBeNull();
   });
 });

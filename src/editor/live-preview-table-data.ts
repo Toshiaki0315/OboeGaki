@@ -20,13 +20,14 @@ export type TableData = {
 
 // セル内で描き分ける種類（ADR-0031）。リンク・画像は対象外 —
 // 記号だけ消すと URL が見えなくなるので生のまま見せる
-const CELL_KINDS: Record<string, string> = {
-  StrongEmphasis: "strong",
-  Emphasis: "em",
-  InlineCode: "code",
-  Strikethrough: "strike",
-  Highlight: "highlight",
-  Hashtag: "tag",
+const CELL_KINDS: Record<string, readonly string[]> = {
+  StrongEmphasis: ["strong"],
+  Emphasis: ["em"],
+  StrongEm: ["strong", "em"],
+  InlineCode: ["code"],
+  Strikethrough: ["strike"],
+  Highlight: ["highlight"],
+  Hashtag: ["tag"],
 };
 const CELL_RAW = new Set(["Link", "Image", "Autolink", "WikiLink"]);
 const CELL_MARKS = new Set([
@@ -66,12 +67,12 @@ function cellSegments(state: EditorState, cell: SyntaxNode): CellSegment[] {
         out.push({ text: "\n", kinds: ["br"] }); // セル内の改行（ADR-0028）
         continue;
       }
-      const kind = CELL_KINDS[child.name];
-      if (kind === "tag") {
-        emit(child.from, child.to, [...kinds, kind]); // タグは # ごと
+      const inner = [...kinds, ...(CELL_KINDS[child.name] ?? [])];
+      if (child.name === "Hashtag") {
+        emit(child.from, child.to, inner); // タグは # ごと
         continue;
       }
-      walk(child, kind ? [...kinds, kind] : kinds);
+      walk(child, inner);
     }
     emit(pos, node.to, kinds);
   };

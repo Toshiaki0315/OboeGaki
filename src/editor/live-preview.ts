@@ -21,7 +21,7 @@ import {
   RangeSet,
 } from "@codemirror/state";
 import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { renderMath } from "./math";
 import { mathSpanAt } from "../markdown/math-span";
 import { splitImageAlt } from "../markdown/image-size";
@@ -83,8 +83,44 @@ const MARK_NODES = new Set([
   "CodeMark",
   "LinkMark",
   "URL",
+  "LinkTitle",
+  "LinkLabel",
   "WikiLinkMark",
 ]);
+
+const definedLabels = new WeakMap<Tree, ReadonlySet<string>>();
+
+function labelKey(text: string): string {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/// 参照リンク `[甲][ref]` の `[ref]` に、定義（`[ref]: URL`）があるか。
+///
+/// **無ければ隠さない。** ただ角括弧を並べただけの字が画面から消えてしまう。
+/// 定義はどこにでも置けるので文書の頭から探すが、見るのは見えている参照リンクが
+/// あるときだけで、最上位のブロックを木ごとに 1 度なめるだけ（T6）
+function hasDefinition(state: EditorState, label: SyntaxNode): boolean {
+  const tree = syntaxTree(state);
+  let known = definedLabels.get(tree);
+  if (!known) {
+    const found = new Set<string>();
+    for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
+      if (node.name !== "LinkReference") continue;
+      const name = node.getChild("LinkLabel");
+      if (name) {
+        found.add(labelKey(state.sliceDoc(name.from + 1, name.to - 1)));
+      }
+    }
+    known = found;
+    definedLabels.set(tree, known);
+  }
+  const own = state.sliceDoc(label.from + 1, label.to - 1);
+  if (own) return known.has(labelKey(own));
+  // `[甲][]` は、表示の字がそのまま名前
+  const marks = label.parent?.getChildren("LinkMark") ?? [];
+  if (marks.length < 2) return false;
+  return known.has(labelKey(state.sliceDoc(marks[0].to, marks[1].from)));
+}
 
 /// 開きの `<span style="…">` から、対になる `</span>` を同じ親の中で探す。
 /// 受けない style なら null（素のまま）。入れ子は深さで数える
@@ -263,9 +299,18 @@ export function previewDecorations(
           );
           return;
         }
+        if (node.name === "LinkLabel" && !hasDefinition(state, node.node)) {
+          return;
+        }
+        let start = node.from;
         let end = node.to;
         if (node.name === "HeaderMark") end = withTrailingSpace(state, end);
-        out.push(Decoration.replace({}).range(node.from, end));
+        if (node.name === "LinkTitle") {
+          // `(URL "題")` の、題の前後の空白も一緒に
+          start = node.node.prevSibling?.to ?? start;
+          end = node.node.nextSibling?.from ?? end;
+        }
+        out.push(Decoration.replace({}).range(start, end));
         return;
       }
       switch (node.name) {

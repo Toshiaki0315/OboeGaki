@@ -169,6 +169,8 @@ pub struct WatchState {
     transcribing: Arc<std::sync::atomic::AtomicBool>,
     /// 文字起こしの「止める」が押されたか。始めるたびに下ろす
     stop_transcribing: Arc<std::sync::atomic::AtomicBool>,
+    /// 控えをノートに書けなかった Qiita の記事（34-21）
+    unrecorded: qiita::Unrecorded,
 }
 
 impl Default for WatchState {
@@ -184,6 +186,7 @@ impl Default for WatchState {
             key: Mutex::new(None),
             transcribing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             stop_transcribing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            unrecorded: qiita::Unrecorded::default(),
         }
     }
 }

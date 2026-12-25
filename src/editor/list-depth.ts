@@ -95,7 +95,10 @@ export function shallowerLead(
 /// 前の版で空白 2 つにした入れ子と、番号の振り直しで親の桁が増えたとき
 /// （`9.` → `10.`）に要る。1 字だけのずれは意図が分からないので触らない。
 /// `shifted` は字下げを変えた行。その子は 1 字のずれや下げすぎでも子のままにする
-export function settleIndent(lines: readonly string[], shifted = -1): string[] {
+export function settleIndent(
+  lines: readonly string[],
+  shifted: ReadonlySet<number> = new Set(),
+): string[] {
   type Level = Item & { was: number; from: string; moved: boolean };
   const stack: Level[] = [];
   return lines.map((line, index) => {
@@ -124,7 +127,7 @@ export function settleIndent(lines: readonly string[], shifted = -1): string[] {
       width: indentWidth(lead),
       was: item.width,
       from: item.lead,
-      moved: lead !== item.lead || index === shifted,
+      moved: lead !== item.lead || shifted.has(index),
     });
     return lead + line.slice(item.lead.length);
   });

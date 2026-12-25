@@ -57,6 +57,7 @@ import {
   historyRead,
   historyRestore,
   historyUsage,
+  forgetImages,
   imageSource,
   linkMap,
   llmAvailable,
@@ -785,5 +786,21 @@ describe("OS の窓の包み", () => {
     opened.mockResolvedValueOnce("/v");
     expect(await pickFolder()).toBe("/v");
     expect(opened).toHaveBeenCalledWith({ directory: true });
+  });
+});
+
+describe("画像の控え（34-17）", () => {
+  test("test_忘れるまでは_1_度だけ読み_忘れたら読み直す", async () => {
+    vi.mocked(invoke).mockResolvedValue("data:image/png;base64,AA==");
+    const reads = () =>
+      vi.mocked(invoke).mock.calls.filter(([name]) => name === "image_read")
+        .length;
+    const before = reads();
+    await imageSource("/v", "attachments/描き直す.png");
+    await imageSource("/v", "attachments/描き直す.png");
+    expect(reads()).toBe(before + 1);
+    forgetImages();
+    await imageSource("/v", "attachments/描き直す.png");
+    expect(reads()).toBe(before + 2);
   });
 });

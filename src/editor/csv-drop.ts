@@ -37,6 +37,7 @@ export function csvDropEvents(): Extension {
       );
       if (files.length === 0) return false;
       event.preventDefault();
+      if (view.state.readOnly) return true; // 読むだけのペイン（34-16）
       const startDoc = view.state.doc;
       const dropped =
         view.posAtCoords({ x: event.clientX, y: event.clientY }) ??

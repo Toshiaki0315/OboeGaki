@@ -48,6 +48,10 @@ describe("App の配線", () => {
     expect(body).not.toContain("setTaskDone(");
   });
 
+  test("test_外で描き直した画像の読み直しが繋がっている（34-17）", () => {
+    expect(source).toContain("useFreshImages();");
+  });
+
   test("test_リンクの図は_組めなかったことも知らせる（34-9）", () => {
     const body =
       /async function showLinkGraph\([\s\S]*?\n {2}\}\n/.exec(source)?.[0] ??

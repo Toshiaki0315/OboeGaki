@@ -55,6 +55,11 @@ describe("extractNote", () => {
     expect(extractNote("")).toBeNull();
   });
 
+  test("test_40_字目が絵文字でも_字を割らない（34-20）", () => {
+    const found = extractNote(`${"あ".repeat(39)}😀の話`);
+    expect(found?.title).toBe(`${"あ".repeat(39)}😀`);
+  });
+
   test("記号だけの題名は「無題」になる", () => {
     const found = extractNote("[[]]\n\n本文");
     expect(found?.title).toBe("無題");

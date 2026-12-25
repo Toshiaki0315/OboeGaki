@@ -67,6 +67,7 @@ const MARKS = new Set([
 const STYLES: Record<string, Omit<Run, "text"> | undefined> = {
   StrongEmphasis: { bold: true },
   Emphasis: { italic: true },
+  StrongEm: { bold: true, italic: true },
   Strikethrough: { strike: true },
   InlineCode: { code: true },
   Link: {}, // 行き先は linkTarget が読む
