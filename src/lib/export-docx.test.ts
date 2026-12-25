@@ -9,8 +9,13 @@ const PNG =
 async function documentXml(
   markdown: string,
   resolveImage: (url: string) => Promise<string | null> = async () => null,
+  embeds?: Map<string, string>,
 ): Promise<string> {
-  const base64 = await buildDocx(markdown, { title: "t", resolveImage });
+  const base64 = await buildDocx(markdown, {
+    title: "t",
+    resolveImage,
+    embeds,
+  });
   const zip = await JSZip.loadAsync(base64, { base64: true });
   return (await zip.file("word/document.xml")?.async("string")) ?? "";
 }
@@ -59,6 +64,17 @@ describe("buildDocx", () => {
     expect(xml).toContain("<w:drawing>");
     expect((xml.match(/<w:drawing>/g) ?? []).length).toBe(1);
     expect(xml).toContain('<w:color w:val="E53935"/>');
+  });
+
+  test("test_埋め込んだノートの脚注も_本文に出る（32-7）", async () => {
+    const xml = await documentXml(
+      "親[^1]\n\n![[n]]\n\n[^1]: 親の注\n",
+      undefined,
+      new Map([["n", "子[^1]\n\n[^1]: 子の注\n"]]),
+    );
+    const words = xml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(words).toMatch(/親 \[1\].*子 \[1\].*子の注.*親の注/);
+    expect(words).not.toContain("[^1]");
   });
 
   // 背景色だけの span は、外の字の色を消さない（32-6）

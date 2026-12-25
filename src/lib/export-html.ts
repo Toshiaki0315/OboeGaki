@@ -213,6 +213,34 @@ export function collectEmbeds(markdownText: string): string[] {
   return found;
 }
 
+/// 埋め込んだノートの字の単位は、もう組んである（外側の解析で二度組まない）
+type EmbeddedMeta = { embedded?: boolean; noteId?: string };
+
+/// 埋め込んだノートを**それだけで**組む（32-7）。脚注と参照リンクは、そのノートの中で
+/// 完結させる — 以前は字の段の解析を外側のノートに任せていて、`[^1]` や
+/// `[参照][r]` が字のまま残り、外側に同じ番号の脚注があるとそちらを指した。
+/// 脚注の一覧は埋め込みの箱の終わりに付く。`noteId` は脚注の行き先を分ける印
+function embeddedTokens(
+  md: Md,
+  text: string,
+  noteId: string,
+): ReturnType<Md["parse"]> {
+  // 埋め込んだノートの front matter も落とす（本文と同じ。24-4）。落とさないと
+  // `id:` や `modified:` が見出しや区切り線になって紙や Word に出た
+  const tokens = md.parse(forMarkdownIt(bodyText(text)), {});
+  for (const token of tokens) {
+    if (token.type === "inline") {
+      token.meta = { ...token.meta, embedded: true } satisfies EmbeddedMeta;
+    }
+    for (const one of [token, ...(token.children ?? [])]) {
+      if (one.type.startsWith("footnote_") && one.meta) {
+        one.meta = { ...one.meta, noteId };
+      }
+    }
+  }
+  return tokens;
+}
+
 /// 埋め込みの展開（ADR-0058）。`env.embeds`（対象 → 本文）にあるものだけ。
 /// 中身の解析には embeds を渡さない（深さ 1。中の埋め込みは字面のまま）
 const embedRule = (
@@ -236,14 +264,7 @@ const embedRule = (
   const open = state.push("embed_open", "section", 1);
   open.info = match[1].trim();
   open.map = [startLine, startLine + 1];
-  state.md.block.parse(
-    // 埋め込んだノートの front matter も落とす（本文と同じ。24-4）。落とさないと
-    // `id:` や `modified:` が見出しや区切り線になって紙や Word に出た
-    forMarkdownIt(bodyText(text)),
-    state.md,
-    { ...state.env, embeds: undefined },
-    state.tokens,
-  );
+  state.tokens.push(...embeddedTokens(state.md, text, `embed${startLine}`));
   state.push("embed_close", "section", -1);
   state.line = startLine + 1;
   return true;
@@ -354,6 +375,18 @@ function renderer() {
       validate: (params: string) => params.trim() === "right",
       render: alignRender("right"),
     });
+  md.core.ruler.at("inline", (state) => {
+    for (const token of state.tokens) {
+      if (token.type !== "inline" || token.meta?.embedded) continue;
+      token.children ??= [];
+      state.md.inline.parse(token.content, state.md, state.env, token.children);
+    }
+  });
+  // 脚注の行き先（`#fn1`）。埋め込んだノートの脚注は別の行き先にする（32-7）
+  md.renderer.rules.footnote_anchor_name = (tokens, index) => {
+    const { id, noteId } = tokens[index].meta as { id: number } & EmbeddedMeta;
+    return `${noteId ? `-${noteId}-` : ""}${id + 1}`;
+  };
   md.inline.ruler.before("emphasis", "oboegaki_highlight", highlightRule);
   // 文字色の span（ADR-0061）。生の HTML は通さないまま、色だけ組み直す
   md.inline.ruler.before("emphasis", "oboegaki_color_span", colorSpanRule);

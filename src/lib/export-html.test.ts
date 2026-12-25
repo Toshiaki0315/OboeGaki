@@ -336,6 +336,63 @@ describe("埋め込みの展開", () => {
     expect(words).not.toContain("01ABC");
   });
 
+  // 埋め込んだノートの脚注と参照リンクは、そのノートの中で完結させる（32-7）
+  test("test_埋め込んだノートの脚注と参照リンクが組まれる", () => {
+    const embeds = new Map([
+      [
+        "n",
+        "本文[^1]と[参照][r]と^[その場]\n\n[^1]: 注の中身\n\n[r]: https://e.com\n",
+      ],
+    ]);
+    const html = renderBody("![[n]]\n\n後ろ\n", undefined, undefined, embeds);
+    expect(html).toContain('<a href="https://e.com">参照</a>');
+    expect(html).toContain("注の中身");
+    expect(html).toContain("その場");
+    expect(html).not.toMatch(/\[\^1\]|<>|<\/>/);
+    // 脚注は埋め込みの箱の中に置く（どのノートの注か分かるように）
+    expect(html.indexOf('class="footnotes"')).toBeLessThan(
+      html.indexOf("</section>\n<p>後ろ"),
+    );
+  });
+
+  test("test_親と埋め込みに同じ番号の脚注があっても_それぞれの注を指す", () => {
+    const embeds = new Map([["n", "子[^1]\n\n[^1]: 子の注\n"]]);
+    const html = renderBody(
+      "親[^1]\n\n![[n]]\n\n![[n]]\n\n[^1]: 親の注\n",
+      undefined,
+      undefined,
+      embeds,
+    );
+    const targets = Array.from(
+      html.matchAll(/class="footnote-ref"><a href="#([^"]+)"/g),
+      ([, id]) => id,
+    );
+    expect(targets).toHaveLength(3);
+    expect(new Set(targets).size).toBe(3); // 2 度埋め込んでも別の行き先
+    const notes = targets.map(
+      (id) => new RegExp(`<li id="${id}"[^>]*><p>([^ <]*)`).exec(html)?.[1],
+    );
+    expect(notes).toEqual(["親の注", "子の注", "子の注"]);
+  });
+
+  test("test_埋め込みの中のやることと太字は_一度だけ組む", () => {
+    const embeds = new Map([["n", "- [x] **済み**\n"]]);
+    const html = renderBody("![[n]]\n", undefined, undefined, embeds);
+    expect(html.match(/type="checkbox"/g)).toHaveLength(1);
+    expect(html.match(/<strong>済み<\/strong>/g)).toHaveLength(1);
+  });
+
+  test("test_親の参照リンクの宛先は_埋め込みに漏れない", () => {
+    const embeds = new Map([["n", "[参照][r]\n"]]);
+    const html = renderBody(
+      "![[n]]\n\n[r]: https://e.com\n",
+      undefined,
+      undefined,
+      embeds,
+    );
+    expect(html).toContain("[参照][r]");
+  });
+
   test("test_行まるごとの ![[名前]] は渡された本文を Markdown として組む", () => {
     const embeds = new Map([["会議メモ", "## 決定\n\n- **a**\n"]]);
     const html = renderHtml(
