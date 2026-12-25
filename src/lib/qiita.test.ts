@@ -162,12 +162,36 @@ describe("独自の記法を素の文字に（決定 4）", () => {
       "puts 1",
       "```",
       "",
-      ":::details 畳み",
-      "中身",
-      ":::",
-      "",
     ].join("\n");
     expect(draft(text).body).toBe(text.replace("# 題\n\n", ""));
+  });
+
+  // Qiita の折りたたみは <details> だけ（ADR-0063 の決定 4 の訂正 / 34-5）。
+  // タグの後ろに空行が無いと、中の Markdown が読まれない
+  test("test_折りたたみは_details_タグに直し_中身との間に空行を入れる", () => {
+    expect(draft("# 題\n\n:::details 畳み\n**中身**\n:::\n次\n").body).toBe(
+      "<details><summary>畳み</summary>\n\n**中身**\n\n</details>\n\n次\n",
+    );
+  });
+
+  test("test_折りたたみの前後に空行があれば足さない", () => {
+    expect(draft("# 題\n\n:::details 畳み\n\n中身\n\n:::\n\n次\n").body).toBe(
+      "<details><summary>畳み</summary>\n\n中身\n\n</details>\n\n次\n",
+    );
+  });
+
+  test("test_折りたたみの呼び名は_無ければ既定の名前_記号は逃がす", () => {
+    expect(draft("# 題\n\n:::details\n中\n:::\n").body).toContain(
+      "<summary>詳細</summary>",
+    );
+    expect(draft("# 題\n\n:::details a < b & c\n中\n:::\n").body).toContain(
+      "<summary>a &lt; b &amp; c</summary>",
+    );
+  });
+
+  test("test_コードの中の_details_は直さない", () => {
+    const code = "```\n:::details 例\n中\n:::\n```\n";
+    expect(draft(`# 題\n\n${code}`).body).toBe(code);
   });
 });
 

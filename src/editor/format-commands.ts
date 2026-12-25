@@ -4,12 +4,15 @@
 // Replacement を返すだけ。トグルは「既に囲まれていれば外す」という分岐が
 // 本体なので、GUI 越しではなくここで網羅的に検査する。
 
-import type { StateCommand } from "@codemirror/state";
+import type { EditorState, StateCommand } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { colonContainers } from "../markdown/containers";
 import { pairedMarks, stripMarks } from "../markdown/inline-marks";
 import { codeLineTest, fenceLineRanges } from "./code-lines";
+import { inlineSegments, type Segment } from "./inline-segments";
+import { listBlockAround } from "./input-assist";
+import { renumberList, settleIndent } from "./list-depth";
 import {
   ATX_HEADING_RE as HEADING_RE,
   BULLET_ITEM_RE as UNORDERED_RE,
@@ -76,18 +79,49 @@ export function toggleWrap(
     };
   }
 
+  const around = text.slice(start - width, end + width);
+  if (
+    isWrappedOutside(text, start, end, marker) &&
+    !isOnePair(around, marker)
+  ) {
+    return wrapped(around, start - width, marker);
+  }
+  return (
+    unwrap(text, start, end, marker) ??
+    wrapped(text.slice(start, end), start, marker)
+  );
+}
+
+/// 選択のすぐ外側に記号があるか（`**強調**` の `強調` だけを選んだ状態）
+function isWrappedOutside(
+  text: string,
+  start: number,
+  end: number,
+  marker: string,
+): boolean {
+  const width = marker.length;
+  return (
+    text.slice(Math.max(0, start - width), start) === marker &&
+    text.slice(end, end + width) === marker &&
+    !isStrongOnly(marker, starsBefore(text, start), starsAfter(text, end))
+  );
+}
+
+/// 選択を囲んでいる記号を外す。囲まれていなければ null
+function unwrap(
+  text: string,
+  start: number,
+  end: number,
+  marker: string,
+): Replacement | null {
+  const width = marker.length;
   const selected = text.slice(start, end);
 
   // マーカーが選択の外側にある（`**強調**` の `強調` だけを選んだ状態）
   if (
-    text.slice(Math.max(0, start - width), start) === marker &&
-    text.slice(end, end + width) === marker &&
-    !isStrongOnly(marker, starsBefore(text, start), starsAfter(text, end))
+    isWrappedOutside(text, start, end, marker) &&
+    isOnePair(text.slice(start - width, end + width), marker)
   ) {
-    const whole = text.slice(start - width, end + width);
-    if (!isOnePair(whole, marker)) {
-      return wrapped(whole, start - width, marker);
-    }
     return {
       start: start - width,
       end: end + width,
@@ -118,8 +152,7 @@ export function toggleWrap(
       selectEnd: start + inner.length,
     };
   }
-
-  return wrapped(selected, start, marker);
+  return null;
 }
 
 /// `start` から始まる `text` を、中の同じ記号を落として囲む。中身を選んだままにする
@@ -215,26 +248,86 @@ export function toggleCheckbox(
   return `- [ ] ${line}`;
 }
 
+/// 片側の記号だけを含む範囲を、中身だけに縮める。続けて押すと選択は「最初の中身から
+/// 最後の中身まで」なので、端の段落では閉じ（か開き）の記号だけが入っている
+function withoutHalfPair(
+  text: string,
+  { from, to }: Segment,
+  marker: string,
+): Segment {
+  const unit = marker[0] === "*" ? "*" : marker;
+  const width = unit.length;
+  const marks = (at: number) => text.slice(at, at + width) === unit;
+  let tail = 0;
+  while (
+    from + tail + width < to &&
+    marks(from - tail - width) &&
+    marks(to - tail - width)
+  ) {
+    tail += width;
+  }
+  let head = 0;
+  while (head + width < to - from && marks(from + head) && marks(to + head)) {
+    head += width;
+  }
+  return { from: from + head, to: to - tail };
+}
+
+/// 段落・項目・見出し・セルごとに付け外しする（34-6）。行のトグルと同じ約束で、
+/// 全部付いていれば外し、一部だけなら残りを揃える
+function toggleEach(
+  text: string,
+  parts: readonly Segment[],
+  marker: string,
+): Replacement[] {
+  const segments = parts.map((part) => withoutHalfPair(text, part, marker));
+  const removed = segments.map(({ from, to }) =>
+    unwrap(text, from, to, marker),
+  );
+  const removing = removed.every((entry) => entry !== null);
+  return segments.map(({ from, to }, index) => {
+    const off = removed[index];
+    if (off && removing) return off;
+    if (!off) return toggleWrap(text, from, to, marker);
+    const same = text.slice(from, to);
+    return {
+      start: from,
+      end: to,
+      text: same,
+      selectStart: from,
+      selectEnd: to,
+    };
+  });
+}
+
+/// 前から順の置き換えを 1 つの変更にまとめ、最初の中身から最後の中身までを選ぶ
+function joined(replacements: readonly Replacement[]) {
+  let shift = 0;
+  let anchor = 0;
+  let head = 0;
+  const changes = replacements.map((entry, index) => {
+    if (index === 0) anchor = entry.selectStart;
+    head = entry.selectEnd + shift;
+    shift += entry.text.length - (entry.end - entry.start);
+    return { from: entry.start, to: entry.end, insert: entry.text };
+  });
+  return { changes, selection: { anchor, head } };
+}
+
 function wrapCommand(marker: string): StateCommand {
   return ({ state, dispatch }) => {
-    const range = state.selection.main;
-    const replacement = toggleWrap(
-      state.doc.toString(),
-      range.from,
-      range.to,
-      marker,
+    const { from, to } = state.selection.main;
+    const text = state.doc.toString();
+    const segments = from < to ? inlineSegments(state, from, to) : [];
+    const { changes, selection } = joined(
+      segments.length
+        ? toggleEach(text, segments, marker)
+        : [toggleWrap(text, from, to, marker)],
     );
     dispatch(
       state.update({
-        changes: {
-          from: replacement.start,
-          to: replacement.end,
-          insert: replacement.text,
-        },
-        selection: {
-          anchor: replacement.selectStart,
-          head: replacement.selectEnd,
-        },
+        changes,
+        selection,
         userEvent: "input",
         scrollIntoView: true,
       }),
@@ -382,9 +475,54 @@ export function toggleQuote(lines: readonly string[]): string[] {
   );
 }
 
+/// 書き換える行の範囲（`first`〜`last`）と新しい字面。`before` と `after` は、
+/// 選んだ行（`lines`）に合わせて整える前後の行
+type LinesEdit = {
+  state: EditorState;
+  first: number;
+  last: number;
+  before: readonly string[];
+  lines: readonly string[];
+  after: readonly string[];
+};
+
+/// 箇条書きの印を付けたあと、リスト全体の字下げと番号を整える（ADR-0066 / 34-7）。
+/// `- ` を `1. ` に変えると本文の桁が 1 つ増えるので、そのままでは子が書き出しで
+/// 平らになる。**選んでいない子も**付いてこさせる
+function settleList(edit: LinesEdit): LinesEdit {
+  const { state, lines } = edit;
+  if (!lines.some((line) => BULLET_RE.test(line))) return edit; // 外した
+  const [first] = listBlockAround(state, edit.first);
+  const [, last] = listBlockAround(state, edit.last);
+  const texts = (from: number, to: number) =>
+    Array.from(
+      { length: Math.max(0, to - from + 1) },
+      (_, index) => state.doc.line(from + index).text,
+    );
+  const head = edit.first - first;
+  const settled = settleIndent(
+    renumberList(
+      settleIndent([
+        ...texts(first, edit.first - 1),
+        ...lines,
+        ...texts(edit.last + 1, last),
+      ]),
+    ),
+  );
+  return {
+    state,
+    first,
+    last,
+    before: settled.slice(0, head),
+    lines: settled.slice(head, head + lines.length),
+    after: settled.slice(head + lines.length),
+  };
+}
+
 /// 選択行の並びをまとめて書き換える StateCommand を作る。
 function linesCommand(
   transform: (lines: readonly string[]) => readonly string[],
+  finish: (edit: LinesEdit) => LinesEdit = (edit) => edit,
 ): StateCommand {
   return ({ state, dispatch }) => {
     const { from, to } = state.selection.main;
@@ -398,13 +536,31 @@ function linesCommand(
       lines.push(state.doc.line(n).text);
     }
     const next = transform(lines);
-    const insert = next.join("\n");
-    if (insert === lines.join("\n")) return false;
+    if (next.join("\n") === lines.join("\n")) return false;
+    const edit = finish({
+      state,
+      first: first.number,
+      last: last.number,
+      before: [],
+      lines: next,
+      after: [],
+    });
+    const lead = edit.before.map((line) => `${line}\n`).join("");
+    const insert = edit.lines.join("\n");
+    const start = state.doc.line(edit.first).from;
     dispatch(
       state.update({
-        changes: { from: first.from, to: last.to, insert },
+        changes: {
+          from: start,
+          to: state.doc.line(edit.last).to,
+          insert:
+            lead + insert + edit.after.map((line) => `\n${line}`).join(""),
+        },
         // 触った行の並びを選び直す（続けて別のトグルを押せる）
-        selection: { anchor: first.from, head: first.from + insert.length },
+        selection: {
+          anchor: start + lead.length,
+          head: start + lead.length + insert.length,
+        },
         userEvent: "input",
         scrollIntoView: true,
       }),
@@ -555,8 +711,8 @@ export const FORMAT_COMMANDS: Record<FormatKind, StateCommand> = {
   highlight: wrapCommand("::"),
   // 見出しは循環（段落 → H1 → H2 → H3 → 段落）。押すたびに 1 段深くなる
   heading: linesCommand((lines) => lines.map(cycleHeading)),
-  bullet: linesCommand(toggleBullet),
-  ordered: linesCommand(toggleOrdered),
+  bullet: linesCommand(toggleBullet, settleList),
+  ordered: linesCommand(toggleOrdered, settleList),
   checkbox: lineCommand(toggleCheckbox),
   quote: linesCommand(toggleQuote),
   center: alignCommand("center"),

@@ -95,6 +95,7 @@ Qiita API v2 の仕様は**着手時に公式ドキュメントで確かめ直�
    中身だけ。`![[ノート]]`（埋め込み）は HTML 書き出しと同じく展開する。
    数式・Mermaid・`:::note` / `:::details`・コードのファイル名ラベルは Qiita も
    読めるのでそのまま。**コードの中は触らない**
+   （`:::details` の扱いは誤り。末尾の「訂正（2026-12-25）」を見る）
 
 ### API の確かめ直し（2026-10-02。公式ドキュメント https://qiita.com/api/v2/docs）
 
@@ -124,3 +125,15 @@ Qiita に合わせた形に変えてファイルに保存したい。
 - `private` は常に `true`（決定 2）。投稿済みのノートは `id` と `updated_at` を入れ、
   qiita-cli で同じ記事の更新にする（向こうで編集されていれば qiita-cli が断る）。
   公開済みの記事を qiita-cli で更新するときは、使う人が `private: false` に直す
+
+## 訂正（2026-12-25 / TASKS 34-5）: 折りたたみは `<details>` に直す
+
+決定 4 の「`:::details` は Qiita も読める」は誤りだった。Qiita の記法一覧
+（https://qiita.com/Qiita/items/c686397e4a0f4f11683d ）にある折りたたみは HTML の
+`<details><summary>…</summary>` だけで、`:::` の囲みは `:::note` しか無い。そのまま
+送ると `:::details 呼び名` と `:::` が字のまま出る。
+
+- `:::details 呼び名` … `:::` を `<details><summary>呼び名</summary>` … `</details>` に
+  直して送る（投稿もファイルも同じ `qiitaDraft`）。呼び名が無ければ画面と同じ「詳細」
+- **タグと中身の間に空行を入れる。** 無いと中の Markdown が読まれない（記法一覧に明記）
+- `:::note`・数式・Mermaid・コードのファイル名ラベルは、これまでどおりそのまま

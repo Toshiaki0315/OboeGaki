@@ -226,7 +226,7 @@ export const continueMarkup: StateCommand = ({ state, dispatch }) => {
 
 /// この行を含むリストの範囲（空行・地の文・コードで切る。項目に続く字下げした行は
 /// 含める）。行番号の [先頭, 末尾]
-function listBlockAround(
+export function listBlockAround(
   state: EditorState,
   lineNumber: number,
 ): [number, number] {

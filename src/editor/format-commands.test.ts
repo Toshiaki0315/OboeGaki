@@ -451,3 +451,113 @@ describe("選んだ行を寄せの囲みで包む・外す（23-1 / ADR-0069 の
     );
   });
 });
+
+/// `［` から `］` までを選んで書式を当て、結果を同じ書き方で返す
+function pressRange(kind: FormatKind, marked: string): string | null {
+  const from = marked.indexOf("［");
+  const to = marked.indexOf("］") - 1;
+  const doc = marked.replace(/[［］]/g, "");
+  const state = EditorState.create({
+    doc,
+    selection: { anchor: from, head: to },
+    extensions: [LANG],
+  });
+  let result: string | null = null;
+  FORMAT_COMMANDS[kind]({
+    state,
+    dispatch(tr) {
+      const text = tr.newDoc.toString();
+      const range = tr.newSelection.main;
+      result = `${text.slice(0, range.from)}［${text.slice(range.from, range.to)}］${text.slice(range.to)}`;
+    },
+  });
+  return result;
+}
+
+// 段落や項目をまたぐ `**…**` は装飾にならず、記号が字のまま残る（34-6）
+describe("字の装飾は_段落・項目・見出し・セルごとに付ける（34-6）", () => {
+  test("test_2_つの段落は_それぞれ包む", () => {
+    expect(pressRange("strong", "［甲\n\n乙］\n")).toBe(
+      "**［甲**\n\n**乙］**\n",
+    );
+    expect(pressRange("highlight", "前［甲\n\n乙］後\n")).toBe(
+      "前::［甲::\n\n::乙］::後\n",
+    );
+  });
+
+  test("test_リストの印とチェックは外に残す", () => {
+    expect(pressRange("strong", "［- 甲\n- [ ] 乙\n1. 丙］\n")).toBe(
+      "- **［甲**\n- [ ] **乙**\n1. **丙］**\n",
+    );
+  });
+
+  test("test_見出しと引用の印も外に残す", () => {
+    expect(pressRange("emphasis", "［# 題\n\n> 引用\n］")).toBe(
+      "# *［題*\n\n> *引用］*\n",
+    );
+    expect(pressRange("strong", "［# 題］\n")).toBe("# **［題］**\n");
+  });
+
+  test("test_同じ段落の中の改行は_1_つの装飾のまま", () => {
+    expect(pressRange("strong", "［甲\n乙］\n")).toBe("**［甲\n乙］**\n");
+  });
+
+  test("test_表はセルごと_囲みの行とコードは飛ばす", () => {
+    expect(
+      pressRange("strong", "［| 甲 | 乙 |\n| --- | --- |\n| 丙 | |］\n"),
+    ).toBe("| **［甲** | **乙** |\n| --- | --- |\n| **丙］** | |\n");
+    expect(
+      pressRange("strong", "［:::note\n甲\n:::\n\n```\ncode\n```\n\n乙］\n"),
+    ).toBe(":::note\n**［甲**\n:::\n\n```\ncode\n```\n\n**乙］**\n");
+  });
+
+  test("test_もう一度押すと_全部外れる", () => {
+    for (const doc of ["［甲\n\n乙］\n", "［- 甲\n- 乙\n- 丙］\n"]) {
+      const once = pressRange("strong", doc)!;
+      const plain = doc.replace(/[［］]/g, "");
+      expect(pressRange("strong", once)?.replace(/[［］]/g, "")).toBe(plain);
+    }
+  });
+
+  test("test_太字の段落を続けて斜体にすると_両方が付き_太字だけ外せる", () => {
+    const strong = pressRange("strong", "［甲\n\n乙］\n")!;
+    const both = pressRange("emphasis", strong)!;
+    expect(both.replace(/[［］]/g, "")).toBe("***甲***\n\n***乙***\n");
+    expect(pressRange("strong", both)?.replace(/[［］]/g, "")).toBe(
+      "*甲*\n\n*乙*\n",
+    );
+  });
+
+  test("test_一部だけ太字なら_残りを揃える", () => {
+    expect(pressRange("strong", "［- **甲**\n- 乙］\n")).toBe(
+      "- ［**甲**\n- **乙］**\n",
+    );
+  });
+});
+
+// 画面で入れ子に見えるものは、書き出しでも入れ子にする（ADR-0066 / 34-7）
+describe("箇条書きを番号に変えても_入れ子は入れ子のまま（34-7）", () => {
+  test("test_字下げを番号の桁まで下げ_入れ子は_1_から数える", () => {
+    expect(pressRange("ordered", "［- 甲\n  - 乙\n  - 丙\n- 丁］\n")).toBe(
+      "［1. 甲\n   1. 乙\n   2. 丙\n2. 丁］\n",
+    );
+  });
+
+  test("test_親だけを番号にしても_選んでいない子が付いてくる", () => {
+    expect(pressRange("ordered", "［- 甲］\n  - 乙\n    - 丙\n")).toBe(
+      "［1. 甲］\n   - 乙\n     - 丙\n",
+    );
+  });
+
+  test("test_番号のリストの途中を番号にすると_上から続けて数える", () => {
+    expect(pressRange("ordered", "1. 甲\n［- 乙\n- 丙］\n")).toBe(
+      "1. 甲\n［2. 乙\n3. 丙］\n",
+    );
+  });
+
+  test("test_外すときは_ほかの行に触らない", () => {
+    expect(pressRange("ordered", "1. 甲\n［2. 乙］\n3. 丙\n")).toBe(
+      "1. 甲\n［乙］\n3. 丙\n",
+    );
+  });
+});

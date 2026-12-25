@@ -43,6 +43,19 @@ describe("codeBlockAt", () => {
     expect(found?.code).toBe("```\n中\n```");
   });
 
+  // `> `・字下げ・閉じのフェンスまで写っていた（34-8）
+  test("test_引用とリストの中でも_コードだけを返す", () => {
+    const at = (doc: string, word: string) =>
+      codeBlockAt(stateOf(doc), doc.indexOf(word));
+    const quoted = "> ```ts:a.ts\n> if (a) {\n>   b();\n>\n> }\n> ```\n";
+    expect(at(quoted, "if")?.code).toBe("if (a) {\n  b();\n\n}");
+    expect(at(quoted, "if")?.markAt).toBe(quoted.indexOf("\n"));
+    const listed = "1. 手順\n\n   ```sh\n   make\n     run\n   ```\n";
+    expect(at(listed, "make")?.code).toBe("make\n  run");
+    const nested = "- 甲\n  > ~~~\n  > x\n  > ~~~\n";
+    expect(at(nested, "x")?.code).toBe("x");
+  });
+
   test("test_中に居ればコードだけを返す（記号と言語は入れない）", () => {
     const state = stateOf(DOC);
     const found = codeBlockAt(state, DOC.indexOf("return"));

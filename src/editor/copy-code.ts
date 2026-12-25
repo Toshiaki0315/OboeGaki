@@ -45,28 +45,22 @@ export function codeBlockAt(state: EditorState, pos: number): CodeBlock | null {
   );
   while (node.parent && node.name !== "FencedCode") node = node.parent;
   if (node.name !== "FencedCode") return null;
+  // 中身は構文木の CodeText を繋いだもの。行をそのまま切り出すと、引用やリストの
+  // 中では `> ` や字下げが付き、閉じのフェンスも見つけられない（34-8）
+  const texts = node.getChildren("CodeText");
+  const code = texts
+    .map((text) => state.sliceDoc(text.from, text.to))
+    .join("")
+    .replace(/\n+$/, "");
+  if (!code.trim()) return null; // 空のブロックは写すものが無い
   const first = state.doc.lineAt(node.from);
-  const last = state.doc.lineAt(node.to);
-  // フェンスは ``` でも ~~~ でも、3 本以上なら何本でもよい（CommonMark）。
-  // ``` 専用に見ると `~~~ts:a.ts` が「名前なし」になり、live-preview（Lezer
-  // の CodeInfo を読む）と帯の先頭がずれて印が飛ぶ（レビュー 2026-09-14）
-  const opening = /^\s*(`{3,}|~{3,})/.exec(first.text);
-  const fence = opening?.[1] ?? "```";
-  // 中身は開きの次の行から、閉じの手前の行まで。閉じが無ければ末尾まで
-  const closed =
-    last.from > first.to && last.text.trimStart().startsWith(fence);
-  const bodyFrom = first.to + 1;
-  const bodyTo = closed ? last.from - 1 : node.to;
-  if (bodyTo <= bodyFrom) return null; // 空のブロックは写すものが無い
-  const code = state.sliceDoc(bodyFrom, bodyTo).replace(/\n+$/, "");
-  if (!code.trim()) return null;
   // 帯の先頭は、ファイル名があれば開きの行、無ければ中身の 1 行目
   // （live-preview の `cm-codeblock-line` の付け方と同じ規則）。
   // **隠れている開きの行に置くと印が浮く**（実機報告 2026-09-13）
-  const named = splitFenceInfo(
-    first.text.slice(opening?.[0].length ?? 0),
-  ).fileName;
-  const markAt = named ? first.to : state.doc.lineAt(bodyFrom).to;
+  const info = node.getChild("CodeInfo");
+  const named =
+    info && splitFenceInfo(state.sliceDoc(info.from, info.to)).fileName;
+  const markAt = named ? first.to : state.doc.lineAt(first.to + 1).to;
   return { from: node.from, to: node.to, markAt, code };
 }
 

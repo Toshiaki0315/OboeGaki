@@ -11,17 +11,19 @@
 // | 行まるごとの `![[部品]]` | 部品の本文（1 段だけ。中の記法も直す） |
 // | `::大事::` | `大事` |
 // | `:::center` / `:::right` | 囲みを外して中身だけ |
+// | `:::details 呼び名` | `<details><summary>呼び名</summary>`（Qiita の折りたたみはこれだけ。34-5） |
 // | 文字色の `<span style>` | タグを外して中身だけ |
 // | `![図|320](…)` | `![図](…)`（Qiita は大きさの記法を知らず alt に字のまま出す） |
 // | 保管フォルダの中の画像 | そのまま送り、数えて返す（投稿前の警告に使う） |
 //
-// 数式・Mermaid・`:::note` / `:::details`・コードのファイル名ラベルは Qiita も読むので
-// 触らない。**コードの中は触らない** — 画面と同じ Lezer のパーサで構文木を辿るので、
+// 数式・Mermaid・`:::note`・コードのファイル名ラベルは Qiita も読むので触らない。
+// **コードの中は触らない** — 画面と同じ Lezer のパーサで構文木を辿るので、
 // コードの中の `[[ ]]` や `::` はそもそもノードにならない。
 
 import { markdown } from "@codemirror/lang-markdown";
 import { Table, TaskList } from "@lezer/markdown";
 import type { SyntaxNode } from "@lezer/common";
+import { DEFAULT_SUMMARY } from "../editor/details-container";
 import { relaxedAsterisk } from "../editor/relaxed-emphasis";
 import { extendedInline } from "../editor/extended-inline";
 import { bodyText, frontMatterRange } from "../markdown/front-matter";
@@ -29,6 +31,7 @@ import { splitImageAlt } from "../markdown/image-size";
 import { splitEmbedTarget } from "../markdown/section";
 import { normalizeTag } from "../markdown/tag-name";
 import { closeDangling, containersOf } from "./container-lines";
+import { escapeHtml } from "./html-escape";
 import { firstHeadingLine, stripInline } from "./note-title";
 import { isSpanClose, parseColorSpan, spanStyleOf } from "./text-color";
 
@@ -68,7 +71,7 @@ export function qiitaDraft(
   const tags: string[] = [];
   const localImages: string[] = [];
   const body = rewrite(rest, { embeds, tags, localImages });
-  return { title, body: dropAlignContainers(body), tags, localImages };
+  return { title, body: convertContainers(body), tags, localImages };
 }
 
 /// front matter と先頭の `# 題` を外す。題の行の直後の空行も 1 つ外す
@@ -249,18 +252,38 @@ function image(
   if (width !== undefined) edits.push({ from, to, insert: alt });
 }
 
-/// 寄せの囲み（`:::center` / `:::right`）の開きと閉じの行を外す。中身は残す
-function dropAlignContainers(text: string): string {
+/// `:::` の囲みを Qiita の書き方に直す。`:::note` はそのまま読まれる。
+///
+/// - 寄せ（`:::center` / `:::right`）は開きと閉じの行を外す。中身は残す
+/// - 折りたたみは `<details>` に。**タグと中身の間に空行を入れる** — 無いと中の
+///   Markdown が読まれない（Qiita の記法一覧）。閉じの後ろも同じで、続く行が
+///   HTML の塊に飲まれる
+function convertContainers(text: string): string {
   const { lines, containers } = containersOf(text);
-  const drop = new Set<number>();
-  for (const container of containers) {
-    if (container.form !== "colon") continue;
-    if (container.kind !== "center" && container.kind !== "right") continue;
-    drop.add(container.open);
-    drop.add(container.close);
+  const blank = (index: number) => !lines[index]?.trim();
+  const replaced = new Map<number, string[]>();
+  for (const { kind, form, open, close, info } of containers) {
+    if (form !== "colon" || kind === "note") continue;
+    if (kind !== "details") {
+      replaced.set(open, []);
+      replaced.set(close, []);
+      continue;
+    }
+    const summary = escapeHtml(info || DEFAULT_SUMMARY);
+    replaced.set(open, [
+      `<details><summary>${summary}</summary>`,
+      ...(blank(open + 1) ? [] : [""]),
+    ]);
+    replaced.set(close, [
+      ...(blank(close - 1) ? [] : [""]),
+      "</details>",
+      ...(blank(close + 1) ? [] : [""]),
+    ]);
   }
-  if (drop.size === 0) return text;
-  return lines.filter((_, index) => !drop.has(index)).join("\n");
+  if (replaced.size === 0) return text;
+  return lines
+    .flatMap((line, index) => replaced.get(index) ?? [line])
+    .join("\n");
 }
 
 function applyEdits(text: string, edits: Edit[]): string {
