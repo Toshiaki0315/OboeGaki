@@ -525,7 +525,8 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let link = base.path().canonicalize().unwrap().join("リンク");
         std::os::unix::fs::symlink(root.path().canonicalize().unwrap(), &link).unwrap();
-        let suppressor = Arc::new(Suppressor::default());
+        // 期限は見ない（既定の 1.5 秒は、混んだ Mac だと見張りを始める間に過ぎる）
+        let suppressor = Arc::new(Suppressor::new(Duration::from_secs(120)));
         suppressor.mark(&link.join("自分.md"));
         let (sender, reports) = channel();
         let _watcher = watch(
