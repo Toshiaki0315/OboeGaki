@@ -4,6 +4,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { CaptureWindow } from "./CaptureWindow";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 
 function setup() {
   const onSubmit = vi.fn();
@@ -39,8 +40,7 @@ describe("CaptureWindow", () => {
     fireEvent.change(box, { target: { value: "書きかけ" } });
     fireEvent.keyDown(box, { key: "Escape", isComposing: true });
     fireEvent.keyDown(box, { key: "Escape", keyCode: 229 });
-    fireEvent.compositionEnd(box);
-    fireEvent.keyDown(box, { key: "Escape" });
+    pressRightAfterComposition(box, "Escape");
     expect(onCancel).not.toHaveBeenCalled();
   });
 

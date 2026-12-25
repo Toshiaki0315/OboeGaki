@@ -5,6 +5,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { FuzzyPalette, type FuzzyPaletteProps } from "./FuzzyPalette";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 
 const LABELS = ["りんご", "ばなな", "みかん"];
 
@@ -87,8 +88,7 @@ describe("FuzzyPalette", () => {
     fireEvent.change(input, { target: { value: "みかん" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229 }); // WebKit
-    fireEvent.compositionEnd(input);
-    fireEvent.keyDown(input, { key: "Enter" }); // WebKit: 確定の直後
+    pressRightAfterComposition(input, "Enter"); // WebKit: 確定の直後
     expect(props.onChoose).not.toHaveBeenCalled();
   });
 

@@ -5,6 +5,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { PromptDialog, type PromptDialogProps } from "./PromptDialog";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 
 function setup(over: Partial<PromptDialogProps> = {}) {
   const props: PromptDialogProps = {
@@ -57,8 +58,7 @@ describe("PromptDialog", () => {
     fireEvent.change(input, { target: { value: "かいぎ" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229 }); // WebKit
-    fireEvent.compositionEnd(input);
-    fireEvent.keyDown(input, { key: "Enter" }); // WebKit: 確定の直後
+    pressRightAfterComposition(input, "Enter"); // WebKit: 確定の直後
     expect(props.onConfirm).not.toHaveBeenCalled();
   });
 

@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { AssistantPane, type AssistantPaneProps } from "./AssistantPane";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 
 function setup(over: Partial<AssistantPaneProps> = {}) {
   const props: AssistantPaneProps = {
@@ -85,8 +86,7 @@ describe("AssistantPane", () => {
     const props = setup({ question: "予算は？" });
     const input = screen.getByPlaceholderText("ノート全体に質問する");
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
-    fireEvent.compositionEnd(input);
-    fireEvent.keyDown(input, { key: "Enter" }); // isComposing は既に false
+    pressRightAfterComposition(input, "Enter"); // isComposing は既に false
     expect(props.onAskQuestion).not.toHaveBeenCalled();
   });
 

@@ -5,7 +5,7 @@
 import { describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { syntaxTree } from "@codemirror/language";
+import { treeOf } from "./parse-tree";
 import { livePreview, previewDecorations } from "./live-preview";
 import { LANG } from "./test-utils";
 
@@ -55,7 +55,7 @@ describe("改行をまたぐ置き換え（24-3）", () => {
     const doc = "[[名前\n続き]]";
     const state = EditorState.create({ doc, extensions: [LANG] });
     const names: string[] = [];
-    syntaxTree(state).iterate({ enter: (node) => void names.push(node.name) });
+    treeOf(state).iterate({ enter: (node) => void names.push(node.name) });
     expect(names).not.toContain("WikiLink");
   });
 });

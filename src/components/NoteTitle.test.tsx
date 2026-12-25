@@ -4,6 +4,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { NoteTitle } from "./NoteTitle";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 
 describe("NoteTitle", () => {
   test("test_ファイル名の幹が入っている", () => {
@@ -56,8 +57,7 @@ describe("NoteTitle", () => {
     render(<NoteTitle path="/v/a.md" onRename={onRename} />);
     const input = screen.getByRole("textbox") as HTMLInputElement;
     input.focus();
-    fireEvent.compositionEnd(input);
-    fireEvent.keyDown(input, { key: "Enter" }); // isComposing は既に false
+    pressRightAfterComposition(input, "Enter"); // isComposing は既に false
     expect(document.activeElement).toBe(input);
     expect(onRename).not.toHaveBeenCalled();
   });

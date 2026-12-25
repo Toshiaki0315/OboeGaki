@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { treeOf } from "./parse-tree";
 import { blockWidgetDecorations } from "./live-preview";
 import { sourceModeField } from "./live-preview";
 import { LANG } from "./test-utils";
@@ -16,7 +16,7 @@ function nodesOf(doc: string): string[] {
   const names: string[] = [];
   // **木を待つ。** `syntaxTree` は時間で打ち切られるので、全体を回すと
   // 木が未完成のまま返り、後ろのノードが落ちる（2026-09-05）
-  const tree = ensureSyntaxTree(state, doc.length, 1000) ?? syntaxTree(state);
+  const tree = treeOf(state);
   tree.iterate({
     enter(node) {
       names.push(node.name);
@@ -43,7 +43,7 @@ describe("MathBlock", () => {
     const doc = "$$\nx = 1\n続きの文\n";
     const state = EditorState.create({ doc, extensions: [LANG] });
     let mathTo = -1;
-    syntaxTree(state).iterate({
+    treeOf(state).iterate({
       enter(node) {
         if (node.name === "MathBlock") mathTo = node.to;
       },
@@ -79,7 +79,7 @@ describe("引用の中の数式ブロック（24-5）", () => {
     // 以前は引用の外まで伸び、下の見出しや本文の装飾が消え、引用の線が付いた
     const doc = "> $$\n> x\n\n# 見出し\n\n本文 **強**";
     const state = EditorState.create({ doc, extensions: [LANG] });
-    const tree = ensureSyntaxTree(state, doc.length, 1000)!;
+    const tree = treeOf(state);
     const top: string[] = [];
     for (let node = tree.topNode.firstChild; node; node = node.nextSibling) {
       top.push(node.name);

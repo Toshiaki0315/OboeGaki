@@ -5,6 +5,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import { Dialog } from "./Dialog";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 
 function twoButtons() {
   return (
@@ -76,8 +77,7 @@ describe("Dialog", () => {
     );
     const field = screen.getByLabelText("欄");
     fireEvent.keyDown(field, { key: "Escape", keyCode: 229 });
-    fireEvent.compositionEnd(field);
-    fireEvent.keyDown(field, { key: "Escape" });
+    pressRightAfterComposition(field, "Escape");
     expect(onClose).not.toHaveBeenCalled();
     // 呼び手（環境設定のキャンセルなど）にも渡さない
     expect(onKeyDown).not.toHaveBeenCalled();

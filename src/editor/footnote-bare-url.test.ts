@@ -2,7 +2,7 @@
 
 import { describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
+import { treeOf } from "./parse-tree";
 import { activationAt } from "./activation";
 import { LANG } from "./test-utils";
 
@@ -16,7 +16,7 @@ function stateOf(doc: string): EditorState {
 function nodesOf(doc: string, name: string): [number, number][] {
   const state = stateOf(doc);
   const found: [number, number][] = [];
-  syntaxTree(state).iterate({
+  treeOf(state).iterate({
     enter(node) {
       if (node.name === name) found.push([node.from, node.to]);
     },

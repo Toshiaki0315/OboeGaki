@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
+import { treeOf } from "./parse-tree";
 import { wikilinkTarget } from "./extended-inline";
 import { LANG } from "./test-utils";
 
@@ -23,7 +23,7 @@ const cases: Case[] = JSON.parse(
 function namesOf(doc: string): string[] {
   const state = EditorState.create({ doc, extensions: [LANG] });
   const found: string[] = [];
-  syntaxTree(state).iterate({
+  treeOf(state).iterate({
     enter(node) {
       if (node.name !== "WikiLink") return;
       const name = wikilinkTarget(doc.slice(node.from + 2, node.to - 2));

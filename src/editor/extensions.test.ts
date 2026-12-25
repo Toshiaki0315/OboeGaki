@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
+import { treeOf } from "./parse-tree";
 import {
   coreExtensions,
   highlightsFor,
@@ -39,7 +39,7 @@ describe("coreExtensions", () => {
     const doc = "本文\n\n    code\n";
     const names = (state: EditorState) => {
       const found: string[] = [];
-      syntaxTree(state).iterate({ enter: (n) => void found.push(n.name) });
+      treeOf(state).iterate({ enter: (n) => void found.push(n.name) });
       return found;
     };
     expect(names(stateWith(doc, true))).toContain("CodeBlock");
@@ -51,7 +51,7 @@ describe("coreExtensions", () => {
       doc: "**a**",
       extensions: [markdownConfig()],
     });
-    expect(syntaxTree(a).topNode.firstChild?.name).toBe("Paragraph");
+    expect(treeOf(a).topNode.firstChild?.name).toBe("Paragraph");
   });
 
   test("test_ソースモードでは見た目を外す", () => {

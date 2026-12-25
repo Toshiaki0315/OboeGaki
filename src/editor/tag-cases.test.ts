@@ -4,8 +4,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { EditorState } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
 import { normalizeTag } from "../markdown/tag-name";
+import { treeOf } from "./parse-tree";
 import { LANG } from "./test-utils";
 
 type Case = { text: string; tags: string[] };
@@ -17,7 +17,7 @@ const cases: Case[] = JSON.parse(
 function tagsOf(doc: string): string[] {
   const state = EditorState.create({ doc, extensions: [LANG] });
   const found: string[] = [];
-  syntaxTree(state).iterate({
+  treeOf(state).iterate({
     enter(node) {
       if (node.name !== "Hashtag") return;
       const name = normalizeTag(doc.slice(node.from + 1, node.to));
