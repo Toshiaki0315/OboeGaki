@@ -34,6 +34,14 @@ describe("sanitizeStem", () => {
 // 見出しの装飾は題名に持ち込まない（実機 2026-09-11: 色と打ち消しを付けた
 // H1 がそのままファイル名とタイトルバーに出た）
 describe("stripInline", () => {
+  test("test_英単語に食い込む_::_や片方だけの記号は残す（32-11）", () => {
+    // `# std::vector の話` のファイル名が「stdvector の話」になっていた
+    expect(stripInline("std::vector の話")).toBe("std::vector の話");
+    expect(stripInline("std::vector の ::要点::")).toBe("std::vector の 要点");
+    expect(stripInline("2**10 と a__b")).toBe("2**10 と a__b");
+    expect(stripInline("`std::vector` を使う")).toBe("std::vector を使う");
+  });
+
   test("test_色の span_打ち消し_太字_斜体_コード_マーカーの記号を落とす", () => {
     expect(stripInline('<span style="color: #1e88e5">~~無題~~</span>')).toBe(
       "無題",

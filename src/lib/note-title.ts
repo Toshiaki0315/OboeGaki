@@ -5,6 +5,7 @@
 // 保存のあとでファイル名を追わせる — の判断材料を出す純関数。
 
 import { proseLines } from "../markdown/prose-lines";
+import { stripMarks } from "../markdown/inline-marks";
 
 /// 最初の `# ` の行そのものと位置（改名で見出しだけ差し替えるため。21-5）
 export function firstHeadingLine(
@@ -67,15 +68,18 @@ export function sanitizeStem(title: string): string {
 /// - 画像は説明、リンクは文字、WikiLink は表示名（無ければ名前）
 /// - 強調・打ち消し・コード・マーカーの記号を落とす
 export function stripInline(text: string): string {
-  return text
+  const shown = text
     .replace(/<[^>]+>/g, "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(
       /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
       (_, name: string, shown?: string) => shown ?? name,
     )
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/(\*\*|__|~~|::|`)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  // **対になっているものだけ**を落とす。`std::vector` や `2**10` は字（32-11）
+  return ["**", "__", "~~", "::"]
+    .reduce(stripMarks, shown)
+    .replace(/`/g, "")
     .replace(/(^|[\s(（])[*_](?=\S)/g, "$1")
     .replace(/(?<=\S)[*_](?=[\s)）,.。、]|$)/g, "")
     .trim();
