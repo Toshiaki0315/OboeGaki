@@ -47,7 +47,6 @@ import type { MermaidTheme } from "./mermaid";
 import { outlineOf, type OutlineItem } from "./outline";
 import { moveSection } from "./move-section";
 
-/// ソースモードのときは装飾も色分けも入れない（「書いたとおり」を見る）。
 import { statsOf, type TextStats } from "./stats";
 
 // 外部変更のリロードによる書き換えの印。ユーザーの編集と区別して、

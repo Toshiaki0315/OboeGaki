@@ -4,11 +4,12 @@
 import { type EditorState } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
+import { tableAlign, type TableAlign } from "../markdown/table-align";
+export type { TableAlign };
+
 /// 表 widget に渡すデータ（ADR-0035）。抽出は純関数で行いテストする。
 /// セルは「記号を落とした断片の並び」（ADR-0031 の Fragment 相当）。
 /// 入れ子は種類の集合（kinds）で持つ。
-import { tableAlign, type TableAlign } from "../markdown/table-align";
-export type { TableAlign };
 export type CellSegment = { text: string; kinds: string[] };
 export type TableData = {
   header: CellSegment[][];

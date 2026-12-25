@@ -96,11 +96,6 @@ pub async fn llm_unload(
     Ok(true)
 }
 
-/// ノートを読ませる（TASKS 4-8）。始めたら true、走っている最中なら false。
-///
-/// **打鍵の経路に入れない**（spec §6.6）。生成は別スレッドで回し、流れて
-/// きたぶんは `llm-chunk` で送る（最初の 1 文字まで数秒あり、黙って
-/// 待たせない）。終わりは `llm-done`、失敗は `llm-failed`。
 /// 生成の注文（画面の `lib/ipc.llmGenerate` が組む）。設定（port / model / context /
 /// timeout / keep_alive）と注文（task / title / body / question / sources）を 1 つに
 /// （引数 10 個で clippy の警告を黙らせていた。19-4 の残り）
@@ -124,6 +119,11 @@ pub struct GenerateRequest {
     pub engine: Engine,
 }
 
+/// ノートを読ませる（TASKS 4-8）。始めたら true、走っている最中なら false。
+///
+/// **打鍵の経路に入れない**（spec §6.6）。生成は別スレッドで回し、流れて
+/// きたぶんは `llm-chunk` で送る（最初の 1 文字まで数秒あり、黙って
+/// 待たせない）。終わりは `llm-done`、失敗は `llm-failed`。
 #[tauri::command]
 pub fn llm_generate(
     app: tauri::AppHandle,
@@ -198,10 +198,6 @@ pub fn llm_generate(
     Ok(true)
 }
 
-/// 絵から文字を読む（TASKS 4-7 / ADR-0041）。読めなければ空。
-///
-/// 受け取るのは base64 の画像。**元のファイルは触らない** — 読み取った
-/// 文字を返すだけで、ノートにするのは呼び出し側の仕事。
 /// 読み取りの読み手（ADR-0027 決定 1「読み手を 2 つ持ち、設定で選ぶ」）。
 /// 画面の環境設定から来る。`engine` が "llm" のときだけ Ollama に頼み、
 /// それ以外（無指定を含む）は macOS の Vision。
@@ -254,6 +250,11 @@ fn read_pdf_page_with(bytes: &[u8], page: usize, reader: Option<&OcrReader>) -> 
     }
 }
 
+/// 絵から文字を読む（TASKS 4-7 / ADR-0041）。読めなければ空。
+///
+/// 受け取るのは base64 の画像。**元のファイルは触らない** — 読み取った
+/// 文字を返すだけで、ノートにするのは呼び出し側の仕事。
+///
 /// 読み取りは**別スレッドで待つ**。LLM は設定どおり分単位で待つことがあり、
 /// async の中で同期に待つと保存・監視・検索の IPC まで詰まる
 /// （ADR-0027 の「読み込みで固まる」と同じ種類。レビュー 2026-09-07）

@@ -211,8 +211,6 @@ export function useExport(input: ExportInput) {
     setPrintBody({ html: await embedImages(body, vaultRoot), at: Date.now() });
   }
 
-  /// PowerPoint に書き出す（TASKS 4-5 / F-5）。
-  /// **ざっくり作って手で整える**前提。割り方は lib/slides.ts が決める。
   /// Word に書き出す（ADR-0059 / 12-8）。HTML と同じ解析から組む。数式は
   /// 元の LaTeX、Mermaid は PNG（PowerPoint と同じ経路）、埋め込みは展開
   async function handleExportDocx() {
@@ -246,6 +244,8 @@ export function useExport(input: ExportInput) {
     }
   }
 
+  /// PowerPoint に書き出す（TASKS 4-5 / F-5）。
+  /// **ざっくり作って手で整える**前提。割り方は lib/slides.ts が決める。
   async function handleExportPptx() {
     const { vaultRoot, currentPath, pptxSettings } = latest.current;
     if (!vaultRoot || !currentPath) return;
@@ -355,9 +355,8 @@ export function useExport(input: ExportInput) {
     return { texts: found.texts, trouble };
   }
 
-  /// PowerPoint を読み込んでノートにする（TASKS 4-5 / F-3）。
-  /// **ざっくり読んで手で直す**前提。中身だけが残り、見た目は戻らない。
-  /// 読み込む（メニューの「インポート」→ 形式）。**形式を決めてから探す**
+  /// 読み込んでノートにする（メニューの「インポート」→ 形式。TASKS 4-5 / F-3）。
+  /// **ざっくり読んで手で直す**前提。中身だけが残り、見た目は戻らない。**形式を決めてから探す**
   /// ので、窓には関係ないファイルが並ばない（要望 2026-09-13）。
   /// 読み方の振り分けは今までどおり拡張子で行う
   async function handleImport(kind: ImportKind) {

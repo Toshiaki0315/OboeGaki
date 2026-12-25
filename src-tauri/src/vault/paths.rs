@@ -157,6 +157,14 @@ pub fn unique_path(directory: &Path, stem: &str, suffix: &str, ignoring: Option<
     candidate
 }
 
+/// root からの相対部分を Unicode NFC に揃えた絶対パス（root はそのまま）。
+///
+/// macOS のファイルシステム（APFS / HFS+）は正規化の違いを**同じ名前**として
+/// 扱うが、パスの文字列としては別物になる。Cocoa のアプリ（テキストエディタ
+/// など）は NFD のパスで書くので、FSEvents から届くパスも NFD になり、索引の
+/// キー（文字列）が二重になった（実機 2026-09-09: 一覧に同じノートが 2 行）。
+/// パスが文字列になる境目（走査・索引・監視イベント）で全部ここを通す。
+/// root の外のパスは触らない（相対にできないものは判断しない）。
 pub fn nfc_under(root: &Path, path: &Path) -> PathBuf {
     let Ok(relative) = path.strip_prefix(root) else {
         return path.to_path_buf();
@@ -206,8 +214,6 @@ pub fn contains(root: &Path, candidate: &Path) -> bool {
     }
 }
 
-/// NFC に揃える（Finder が作る名前は NFD で来ることがある。索引の鍵・履歴の鍵・
-/// リンク名・無視リストが全部これを通る。10 か所で `nfc().collect()` を書いていた。19-3）
 /// 空きの名前を探して**新しいファイルとして**書く（24-5）。探してから書くまでの間に
 /// 同名のファイルが現れたら上書きせず、次の空きで書き直す。本文は名前しだいで変わる
 /// ことがある（複製は見出しを新しい名前にする）ので、名前から作る
@@ -229,6 +235,8 @@ pub(crate) fn create_unique(
     Err(last.unwrap_or_else(|| io::Error::other("空きの名前が見つからない")))
 }
 
+/// NFC に揃える（Finder が作る名前は NFD で来ることがある。索引の鍵・履歴の鍵・
+/// リンク名・無視リストが全部これを通る。10 か所で `nfc().collect()` を書いていた。19-3）
 pub fn nfc_string(text: &str) -> String {
     text.nfc().collect()
 }

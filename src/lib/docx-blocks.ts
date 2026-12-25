@@ -31,7 +31,6 @@ export function numbersReference(start: number): string {
   return start === 1 ? NUMBERS : `${NUMBERS}-${start}`;
 }
 
-/// PNG の大きさ（IHDR）。読めなければ 1 × 1 扱い
 /// 画像の中身と大きさ（本文幅に収める）。Word に渡せる種類（PNG / JPEG / GIF /
 /// BMP）でなければ null — WebP や SVG は呼び手（useExport）が PNG にしてから渡す
 async function imageBytes(

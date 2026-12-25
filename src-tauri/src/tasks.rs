@@ -121,7 +121,6 @@ fn due_of(body: &str) -> Option<String> {
     None
 }
 
-/// その行の印だけを書き換えた本文。行が無い・印が無ければ None
 /// `complete_matching` の答え
 #[derive(Debug, PartialEq)]
 pub enum Completion {

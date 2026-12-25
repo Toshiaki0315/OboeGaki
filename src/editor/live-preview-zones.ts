@@ -37,8 +37,8 @@ import {
   TableWidget,
 } from "./live-preview-widgets";
 
-/// 各行に行クラスを付ける（引用の縦バー・コードブロックの背景）。
-/// 行の帯を掛ける。**上下の端には印を付ける**（帯の内側に余白を作るため。
+/// 各行に行クラスを付ける（引用の縦バー・コードブロックの背景など、行の帯）。
+/// **上下の端には印を付ける**（帯の内側に余白を作るため。
 /// 端が分からないと、文字が縁にくっついて窮屈に見える）。
 export function pushLineClass(
   out: Range<Decoration>[],
@@ -514,12 +514,6 @@ export function mermaidCode(
   return code || null;
 }
 
-/// 行をまたぐ装飾（数式ブロック・Mermaid の図）。
-///
-/// **StateField から提供する。** CM6 はブロック構造を変える装飾を plugin
-/// 由来の装飾に許さず、**投げる**（画面が真っ白になる。ADR-0035 が表で
-/// 踏んだ罠を、数式と図でもう一度踏んだ = 実機で発覚 2026-09-04）。
-
 /// 段落と見出しを寄せる囲み（`:::center` / `:::right`。ADR-0069 / 22-2）。
 /// 位置は note / details と同じ形で持つ（編集への追従を共有する）
 export type AlignContainer = {
@@ -861,7 +855,7 @@ function zoneDecorations(
   return out;
 }
 
-/// 数式・図・囲みの「ゾーン」/// 数式・図・囲みの「ゾーン」（リビール判定と再計算の間引きに使う）。
+/// 数式・図・囲みの「ゾーン」（リビール判定と再計算の間引きに使う）。
 function blockWidgetZones(
   state: EditorState,
   { notes, details, aligns }: BlockContainers,
@@ -970,7 +964,6 @@ function mapContainer<
 
 /// リビール状態が**変わったゾーンだけ**を filter + add で差し替える。
 /// 全再計算（全行走査 + 全ゾーン組み直し）も、全ゾーンの入れ替えも避ける
-
 function refreshZones(
   state: EditorState,
   current: DecorationSet,
@@ -1036,6 +1029,12 @@ function changedZones(before: string, after: string): number[] {
   return out;
 }
 
+/// 行をまたぐ装飾（数式ブロック・Mermaid の図・囲み）。
+///
+/// **StateField から提供する。** CM6 はブロック構造を変える装飾を plugin
+/// 由来の装飾に許さず、**投げる**（画面が真っ白になる。ADR-0035 が表で
+/// 踏んだ罠を、数式と図でもう一度踏んだ = 実機で発覚 2026-09-04）。
+///
 /// 数式ブロック・図・:::note / :::details / :::center / :::right の囲み。表（tableField）と同じ間引き:
 /// ゾーンに関わらない編集は位置写像だけ、カーソル移動はリビール鍵が
 /// 変わったときだけ、解析の進みは「届いた位置が伸びたとき」だけ数え直す。

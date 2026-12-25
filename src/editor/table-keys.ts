@@ -20,8 +20,7 @@ import { keymap } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { isDelimiterRow, rowPrefix } from "./table-format";
 
-/// セルの中身の範囲（両端の空白は除く。空なら `| ` の直後で from === to）
-/// セルの中身（前後の空白を除いた範囲）と、そのセルの終わりの縦棒の位置
+/// セルの中身（前後の空白を除いた範囲。空なら `| ` の直後で from === to）と、そのセルの終わりの縦棒の位置
 /// （`bound`。無ければ行末）。キャレットの帰属は `bound` で決める — 中身の
 /// 終端 `to` で決めると、`| a ｜| b |` のようにセル末尾の空白に居るとき隣の
 /// セルと誤判定して列を足していた（レビュー 2026-09-24 / 21-2）

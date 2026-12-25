@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// 貼り付け元から来た拡張子を、ファイル名に使える形へ直す。
+///
+/// クリップボードやドロップ元の文字列をそのまま繋ぐと、`../` や空白で
+/// attachments の外へ書ける。英数字だけ残す（参照実装 attachment_suffix）。
 pub fn attachment_suffix(raw: &str) -> String {
     let tail = raw.rsplit('.').next().unwrap_or("");
     let cleaned: String = tail

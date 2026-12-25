@@ -208,8 +208,6 @@ import "./App.css";
 // Phase 1 の骨格 UI: フォルダを開く → ノート一覧 → 編集 → 800ms 自動保存 →
 // 新規・改名・ゴミ箱。3 ペイン構成・タグ・検索（spec §5.1）は後のフェーズで載せる。
 
-/// サイドバー下段の節（開くのは 1 つ。フォルダ・タグ・やること）
-
 /// 触らないまま施錠するまでの分（ADR-0062）
 const AUTO_LOCK_MINUTES = 5;
 
@@ -894,10 +892,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /// 新しいノート（Cmd+N・フォルダの右クリック）。
-  /// フォルダを渡すとその中に作る（空文字は直下）。渡さなければ
-  /// **絞っているフォルダの中**（要望 2026-09-07。lib/folder-tree）
-  /// 「＋ 新規」に添える置き場所の説明
+  /// 「＋ 新規」に添える置き場所の説明（要望 2026-09-07。絞っているフォルダの中）
   const newNoteTitle = newNoteFolder(folderFilter)
     ? `「${newNoteFolder(folderFilter)}」の中に作る`
     : "直下に作る";

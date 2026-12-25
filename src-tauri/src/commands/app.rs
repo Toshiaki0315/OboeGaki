@@ -163,7 +163,6 @@ pub fn startup_elapsed_ms() -> u64 {
     elapsed
 }
 
-/// 使い方のノートを今の内容で置き直す（ヘルプメニュー）。
 /// `.mcp-ignore` に書いてある道の一覧（画面の印に使う）
 #[tauri::command]
 pub fn mcp_hidden(root: String) -> crate::mcp::Hidden {
@@ -214,6 +213,7 @@ pub fn mcp_manual_place(state: tauri::State<'_, WatchState>, root: String) -> Cm
     Ok(placed.to_string_lossy().into_owned())
 }
 
+/// 使い方のノートを今の内容で置き直す（ヘルプメニュー）。
 #[tauri::command]
 pub fn manual_place(state: tauri::State<'_, WatchState>, root: String) -> CmdResult<String> {
     let vault = Vault::new(&root);
