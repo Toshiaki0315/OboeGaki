@@ -88,6 +88,19 @@ export const CODE_RUN_COLORS: Record<string, string> = {
   "tok-prop": "116329",
 };
 
+/// **暗い地で読める組**（34-24）。暗いテンプレートでは枠の地（bg2）も暗い。
+/// 画面と書き出し HTML の `--code-*` と同じ色
+export const CODE_RUN_COLORS_DARK: Record<string, string> = {
+  "tok-keyword": "FF7B72",
+  "tok-string": "A5D6FF",
+  "tok-comment": "8B949E",
+  "tok-number": "79C0FF",
+  "tok-type": "FFA657",
+  "tok-func": "D2A8FF",
+  "tok-def": "D2A8FF",
+  "tok-prop": "7EE787",
+};
+
 /// コードを字句ごとの run にする。HTML（highlightCodeHtml）と**同じ切り方**。
 /// 知らない言語は null
 export async function highlightCodeRuns(

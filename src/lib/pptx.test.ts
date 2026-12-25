@@ -11,7 +11,7 @@ import {
   readTemplateTheme,
   type PptxOptions,
 } from "./pptx";
-import { CODE_RUN_COLORS } from "./export-code";
+import { CODE_RUN_COLORS, CODE_RUN_COLORS_DARK } from "./export-code";
 import { codeKey } from "./export-html";
 import { diagramsAsImages, MERMAID_IMAGE_PREFIX, splitDeck } from "./slides";
 import { DEFAULT_SLIDE_THEME, readSlideTheme } from "./slide-theme";
@@ -621,6 +621,99 @@ describe("テンプレートの配色と書体（TASKS 5-6 / ADR-0045 案 A）",
       .async("string");
     expect(master).toContain(
       '<p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>',
+    );
+    // 明るいテンプレートでは、発表者ノートの割り当ても変えない（34-24）
+    const notes = await zip
+      .file("ppt/notesMasters/notesMaster1.xml")!
+      .async("string");
+    expect(notes).toContain('<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2"');
+  });
+
+  /// 暗いテンプレート（34-24）。本物と同じで、配色の白黒はふつうのまま、マスタの
+  /// 割り当てで暗くしてある。1 枚目のマスタは別のテーマのもの
+  async function darkTemplate(): Promise<Uint8Array> {
+    const zip = new JSZip();
+    const color = (name: string, value: string) =>
+      `<a:${name}><a:srgbClr val="${value}"/></a:${name}>`;
+    zip.file(
+      "ppt/theme/theme1.xml",
+      `<a:theme><a:clrScheme name="暗">${color("dk1", "000000")}${color("lt1", "FFFFFF")}` +
+        `${color("dk2", "1E5155")}${color("lt2", "EBEBEB")}${color("accent1", "B01513")}</a:clrScheme>` +
+        `<a:fontScheme name="暗"></a:fontScheme></a:theme>`,
+    );
+    const maps = [
+      'bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2"',
+      'bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2"',
+    ];
+    maps.forEach((map, at) => {
+      zip.file(
+        `ppt/slideMasters/slideMaster${at + 1}.xml`,
+        `<p:sldMaster><p:cSld><p:spTree/></p:cSld><p:clrMap ${map} accent1="accent1"/></p:sldMaster>`,
+      );
+      zip.file(
+        `ppt/slideMasters/_rels/slideMaster${at + 1}.xml.rels`,
+        `<Relationships><Relationship Id="rId1" Target="../theme/theme${2 - at}.xml"/></Relationships>`,
+      );
+    });
+    return zip.generateAsync({ type: "uint8array" });
+  }
+
+  it("test_暗いテンプレートでは_暗い紙に明るい字で書き出す（34-24）", async () => {
+    const markdown =
+      "## A\n\n本文\n\n::印::\n\n| 頭 |\n| --- |\n| ::体の印:: |\n| 体 |\n\n```js\nconst\n```\n";
+    const deck = splitDeck(markdown);
+    const code = deck.slides[0].blocks.find((b) => b.kind === "code")!;
+    const base64 = await buildPptx(
+      deck,
+      async () => null,
+      DEFAULT_SLIDE_THEME,
+      await readTemplateTheme(await darkTemplate()),
+      {
+        ...DEFAULT_PPTX_OPTIONS,
+        codeRuns: new Map([
+          [
+            codeKey(code.language, code.text),
+            [{ text: "const", cls: "tok-keyword", breakLine: true }],
+          ],
+        ]),
+      },
+    );
+    const zip = await JSZip.loadAsync(base64, { base64: true });
+    // 紙の枠に黒、字の枠に白を入れて書く。マスタの割り当て（clrMap）を入れ替えると、
+    // クイックルックが紙を白く描く（実測 2026-12-25）
+    const theme = await zip.file("ppt/theme/theme1.xml")!.async("string");
+    expect(theme).toContain('<a:lt1><a:srgbClr val="000000"/></a:lt1>');
+    expect(theme).toContain('<a:dk1><a:srgbClr val="FFFFFF"/></a:dk1>');
+    const master = await zip
+      .file("ppt/slideMasters/slideMaster1.xml")!
+      .async("string");
+    expect(master).toContain('<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2"');
+    expect(master).toContain('<p:bgRef idx="1001"><a:schemeClr val="bg1"/>');
+    // 発表者ノートは同じテーマを見るので、割り当てを逆にして白い紙に黒い字へ戻す
+    const notes = await zip
+      .file("ppt/notesMasters/notesMaster1.xml")!
+      .async("string");
+    expect(notes).toContain(
+      '<p:clrMap bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent1"',
+    );
+
+    const xml = await zip.file("ppt/slides/slide1.xml")!.async("string");
+    const propsOf = (text: string) =>
+      new RegExp(
+        `<a:r><a:rPr((?:(?!</a:r>).)*)</a:rPr><a:t>${text}</a:t>`,
+        "s",
+      ).exec(xml)?.[1];
+    for (const text of ["本文", "体", "A", "頭"]) {
+      // 題と表の見出しは、濃い赤（accent1）が黒に沈むので白にする
+      expect(propsOf(text), text).toContain('<a:schemeClr val="tx1"/>');
+    }
+    for (const text of ["印", "体の印"]) {
+      expect(propsOf(text), text).toContain(
+        '<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:highlight><a:srgbClr val="806B05"/></a:highlight>',
+      );
+    }
+    expect(propsOf("const")).toContain(
+      `<a:srgbClr val="${CODE_RUN_COLORS_DARK["tok-keyword"]}"/>`,
     );
   });
 

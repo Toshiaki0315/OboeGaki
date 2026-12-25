@@ -12,7 +12,8 @@
 //
 // pptxgenjs は大きいので動的 import にする（図 = ADR-0037 と同じ）。
 
-import { CODE_RUN_COLORS, type CodeRun } from "./export-code";
+import type JSZip from "jszip";
+import type { CodeRun } from "./export-code";
 import { codeKey } from "./export-html";
 import {
   type Deck,
@@ -24,8 +25,11 @@ import {
 import { DEFAULT_SLIDE_THEME, type SlideTheme } from "./slide-theme";
 import {
   applyThemeParts,
+  paintOn,
   themeParts,
+  withLightNotes,
   withPaper,
+  type Paint,
   type ThemeParts,
 } from "./slide-template";
 import { slideMetrics, type SlideMetrics } from "./slide-grid";
@@ -99,8 +103,9 @@ export async function buildPptx(
   pptx.layout = LAYOUT_NAME;
   // **書体名は逃がしてから渡す**（24-5）。pptxgenjs は書体名をそのまま属性に置くので、
   // `&` や `"` の入った名前で開けないファイルになった
-  const theme: SlideTheme = {
+  const theme: Look = {
     ...given,
+    ...paintOn(borrowed, given.accent),
     font: escapeHtml(given.font),
     mono: escapeHtml(given.mono),
   };
@@ -215,7 +220,7 @@ export async function buildPptx(
       h: sheet.titleH,
       fontSize: sheet.points.title,
       bold: true,
-      color: theme.accent,
+      color: theme.heading,
     });
     // 本文と画像の割り方は `slide-frame.ts` が決める（**縦の用紙では
     // 画像が上に来る** = GR-04。プレビューも同じ計算を使う）
@@ -241,7 +246,7 @@ export async function buildPptx(
   return borrowed ? await paintWith(built, borrowed) : built;
 }
 
-/// 出来上がった `.pptx` の `theme1.xml` を、借りた配色と書体で塗り替える。
+/// 出来上がった `.pptx` のテーマとマスタを、借りた配色と書体で塗り替える。
 ///
 /// **後段で入れ替える。** pptxgenjs には配色を入れる口が無い
 /// （`pptx.theme` は書体だけ。ADR-0045 の実測）。
@@ -254,10 +259,10 @@ async function paintWith(base64: string, parts: ThemeParts): Promise<string> {
     const file = zip.file(THEME_PATH);
     if (!file) return base64;
     zip.file(THEME_PATH, applyThemeParts(await file.async("string"), parts));
-    const master = zip.file(MASTER_PATH);
-    if (master) {
-      zip.file(MASTER_PATH, withPaper(await master.async("string")));
-    }
+    const master = await zip.file(MASTER_PATH)?.async("string");
+    if (master) zip.file(MASTER_PATH, withPaper(master));
+    const notes = await zip.file(NOTES_PATH)?.async("string");
+    if (notes) zip.file(NOTES_PATH, withLightNotes(notes, parts));
     return await zip.generateAsync({ type: "base64" });
   } catch {
     return base64;
@@ -273,14 +278,25 @@ export async function readTemplateTheme(
     const zip = await JSZip.loadAsync(bytes);
     const file = zip.file(THEME_PATH);
     if (!file) return null;
-    return themeParts(await file.async("string"));
+    return themeParts(await file.async("string"), await masterOf(zip));
   } catch {
     return null; // zip ですらない・壊れている
   }
 }
 
+/// 借りるテーマを使っているマスタ。無ければ空（明るい割り当てのまま）
+async function masterOf(zip: JSZip): Promise<string> {
+  for (const rels of zip.file(/^ppt\/slideMasters\/_rels\/[^/]+\.rels$/)) {
+    if (!(await rels.async("string")).includes("/theme1.xml")) continue;
+    const path = rels.name.replace("_rels/", "").replace(/\.rels$/, "");
+    return (await zip.file(path)?.async("string")) ?? "";
+  }
+  return "";
+}
+
 const THEME_PATH = "ppt/theme/theme1.xml";
 const MASTER_PATH = "ppt/slideMasters/slideMaster1.xml";
+const NOTES_PATH = "ppt/notesMasters/notesMaster1.xml";
 
 /// 画像を data URL に解決する。**説明も一緒に運ぶ**（CFG-72）。読めないものは
 /// 絵の場所に説明を字で置く（33-13。書き出しは止めない）。
@@ -304,15 +320,14 @@ type Page = ReturnType<
 /// テーマの文字色
 const TEXT = "tx1";
 
-/// マーカー `::…::` の地と字の色（34-22）。地は HTML の `mark`（半透明の黄）を白い紙に
-/// 置いた色。**字の色も一緒に置く** — 表の見出しの白い字は、黄色の上で読めない
-const MARKER = { highlight: "FFEB85", color: "000000" };
+/// 選んだ見た目と、紙の明るさで決まる塗り方
+type Look = SlideTheme & Paint;
 
 /// 装飾つきの 1 かたまりを pptxgenjs の形に直す（TASKS 5-1）。
 ///
 /// **書いた装飾をそのまま渡す。** 素の文字にすると、書いた人が PowerPoint
 /// 側で付け直すことになる。等幅はインラインコードの印。
-function textRun(run: Run, base: object, theme: SlideTheme) {
+function textRun(run: Run, base: object, theme: Look) {
   return {
     text: run.text,
     options: {
@@ -322,7 +337,7 @@ function textRun(run: Run, base: object, theme: SlideTheme) {
       ...(run.strike ? { strike: true } : {}),
       ...(run.code ? { fontFace: theme.mono } : {}),
       ...(run.link ? { hyperlink: { url: run.link } } : {}),
-      ...(run.highlight ? MARKER : {}),
+      ...(run.highlight ? theme.marker : {}),
       ...(run.color ? { color: run.color } : {}),
     },
   };
@@ -332,7 +347,7 @@ function textRun(run: Run, base: object, theme: SlideTheme) {
 function placeCards(
   page: Page,
   frames: CardFrame[],
-  theme: SlideTheme,
+  theme: Look,
   sheet: SlideMetrics,
 ): void {
   for (const { card, box, heading, body } of frames) {
@@ -348,7 +363,7 @@ function placeCards(
           {
             fontSize: sheet.points.heading,
             bold: true,
-            color: theme.accent,
+            color: theme.heading,
             ...(card.align ? { align: card.align } : {}),
             ...(at === card.heading.length - 1 ? { breakLine: true } : {}),
           },
@@ -393,7 +408,7 @@ function numbering(): (block: SlideBlock) => number | null {
 /// 文章・箇条書き・小見出しを 1 つの枠に流す形に直す。
 function flowRuns(
   blocks: readonly SlideBlock[],
-  theme: SlideTheme,
+  theme: Look,
   sheet: SlideMetrics,
 ) {
   const listed = numbering();
@@ -406,7 +421,7 @@ function flowRuns(
         run,
         {
           fontSize: heading ? sheet.points.heading : sheet.points.body,
-          ...(heading ? { bold: true, color: theme.accent } : {}),
+          ...(heading ? { bold: true, color: theme.heading } : {}),
           // 寄せ（22-5）。段落の props は行の頭の run から読まれるので、全部に付ける
           ...("align" in block && block.align ? { align: block.align } : {}),
           ...(index === 0 && block.kind === "bullet"
@@ -430,7 +445,7 @@ function placeBlocks(
   page: Page,
   blocks: SlideBlock[],
   layout: BodyLayout,
-  theme: SlideTheme,
+  theme: Look,
   sheet: SlideMetrics,
   labelCode = DEFAULT_PPTX_OPTIONS.decoration.codeLanguageLabel,
   codeRuns?: Map<string, CodeRun[]>,
@@ -466,8 +481,8 @@ function placeBlocks(
         ? runs.map((run) => ({
             text: run.text,
             options: {
-              ...(run.cls && CODE_RUN_COLORS[run.cls]
-                ? { color: CODE_RUN_COLORS[run.cls] }
+              ...(run.cls && theme.code[run.cls]
+                ? { color: theme.code[run.cls] }
                 : {}),
               ...(run.breakLine ? { breakLine: true } : {}),
             },
@@ -506,13 +521,17 @@ function placeBlocks(
               ...(run.strike ? { strike: "sngStrike" as const } : {}),
               ...(run.code ? { fontFace: theme.mono } : {}),
               ...(run.link ? { hyperlink: { url: run.link } } : {}),
-              ...(run.highlight ? MARKER : {}),
+              ...(run.highlight ? theme.marker : {}),
               ...(run.color ? { color: run.color } : {}),
             },
           })),
           options: {
             ...(index === 0
-              ? { bold: true, color: "bg1", fill: { color: theme.accent } }
+              ? {
+                  bold: true,
+                  color: theme.onAccent,
+                  fill: { color: theme.accent },
+                }
               : index % 2 === 0
                 ? { fill: { color: "bg2" } } // 縞にして行を追いやすく
                 : {}),
