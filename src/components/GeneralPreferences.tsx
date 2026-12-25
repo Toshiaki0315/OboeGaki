@@ -16,6 +16,7 @@ import {
   type Settings,
   type Theme,
 } from "../lib/settings";
+import { NumberField } from "./NumberField";
 
 const THEME_LABELS: Record<Theme, string> = {
   system: "システムに合わせる",
@@ -102,14 +103,11 @@ export function GeneralPreferences({
         <label>
           <span>文字サイズ</span>
           <span className="pref-unit-row">
-            <input
-              type="number"
+            <NumberField
               min={MIN_FONT_PX}
               max={MAX_FONT_PX}
               value={fontSize}
-              onChange={(event) =>
-                onChangeFontSize(Number(event.currentTarget.value))
-              }
+              onChange={(next) => onChangeFontSize(next)}
             />
             <span className="pref-unit">px</span>
           </span>
@@ -281,14 +279,13 @@ export function GeneralPreferences({
         <label>
           <span>ゴミ箱の保持</span>
           <span className="pref-unit-row">
-            <input
-              type="number"
+            <NumberField
               min={MIN_TRASH_DAYS}
               max={MAX_TRASH_DAYS}
               value={settings.trashDays}
-              onChange={(event) =>
+              onChange={(next) =>
                 onChangeSettings({
-                  trashDays: Number(event.currentTarget.value),
+                  trashDays: next,
                 })
               }
             />

@@ -9,6 +9,7 @@ import {
   type OcrEngine,
   type Settings,
 } from "../lib/settings";
+import { NumberField } from "./NumberField";
 
 export type AssistantPreferencesProps = {
   settings: Settings;
@@ -109,14 +110,13 @@ export function AssistantPreferences({
             <label>
               <span>ポート</span>
               <span className="pref-unit-row">
-                <input
-                  type="number"
+                <NumberField
                   min={1}
                   max={65535}
                   value={settings.llmPort}
-                  onChange={(event) =>
+                  onChange={(next) =>
                     onChangeSettings({
-                      llmPort: Number(event.currentTarget.value),
+                      llmPort: next,
                     })
                   }
                 />
@@ -145,14 +145,13 @@ export function AssistantPreferences({
         <label>
           <span>応答待ち時間</span>
           <span className="pref-unit-row">
-            <input
-              type="number"
+            <NumberField
               min={1}
               max={60}
               value={settings.llmTimeoutMinutes}
-              onChange={(event) =>
+              onChange={(next) =>
                 onChangeSettings({
-                  llmTimeoutMinutes: Number(event.currentTarget.value),
+                  llmTimeoutMinutes: next,
                 })
               }
             />

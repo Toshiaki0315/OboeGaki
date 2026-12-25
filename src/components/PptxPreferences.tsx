@@ -26,6 +26,7 @@ import {
   type PatchPptx,
 } from "./PptxSections";
 import { buildDeck } from "../lib/slide-split";
+import { NumberField } from "./NumberField";
 
 export type PptxPreferencesProps = {
   settings: Settings;
@@ -140,27 +141,25 @@ export function PptxPreferences({
           <label>
             <span>幅と高さ（インチ）</span>
             <span className="pref-vault-row">
-              <input
-                type="number"
+              <NumberField
                 min={MIN_PAGE_IN}
                 max={MAX_PAGE_IN}
                 step={0.1}
                 value={pptxSettings.page.customWidthIn}
-                onChange={(event) =>
+                onChange={(next) =>
                   patch("page", {
-                    customWidthIn: Number(event.currentTarget.value),
+                    customWidthIn: next,
                   })
                 }
               />
-              <input
-                type="number"
+              <NumberField
                 min={MIN_PAGE_IN}
                 max={MAX_PAGE_IN}
                 step={0.1}
                 value={pptxSettings.page.customHeightIn}
-                onChange={(event) =>
+                onChange={(next) =>
                   patch("page", {
-                    customHeightIn: Number(event.currentTarget.value),
+                    customHeightIn: next,
                   })
                 }
               />

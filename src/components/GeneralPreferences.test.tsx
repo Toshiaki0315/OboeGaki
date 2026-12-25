@@ -64,6 +64,14 @@ describe("GeneralPreferences", () => {
     );
   });
 
+  test("test_文字サイズは_1_字目で丸めない（32-10）", () => {
+    const props = setup();
+    const field = screen.getByLabelText(/文字サイズ/) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "1" } });
+    expect(field.value).toBe("1");
+    expect(props.onChangeFontSize).not.toHaveBeenCalled();
+  });
+
   test("test_数の欄は数で渡り_範囲を属性で持つ", () => {
     const props = setup();
     const trash = screen.getByLabelText(/ゴミ箱の保持/) as HTMLInputElement;
