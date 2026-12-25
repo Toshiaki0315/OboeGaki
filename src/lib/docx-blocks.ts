@@ -12,6 +12,7 @@ import {
   decodeDataUrl,
   docxImageType,
   imageDimensions,
+  missingImageText,
   type DocxImageType,
 } from "./image-bytes";
 import { inlinePieces } from "./export-runs";
@@ -62,7 +63,7 @@ async function imageBytes(
 
 export type DocxContext = {
   mods: DocxMods;
-  /// 画像を data URL に（読めなければ null → 飛ばす）
+  /// 画像を data URL に（読めなければ null → 説明を字で置く）
   resolveImage: (url: string) => Promise<string | null>;
   /// Mermaid のソース → PNG の data URL（PowerPoint と同じ経路）
   diagrams?: Map<string, string>;
@@ -160,7 +161,7 @@ export class DocxEmitter {
           width: piece.width,
           height: piece.height,
         });
-        if (run) out.push(run);
+        out.push(run ?? new TextRun(missingImageText(piece.alt, piece.src)));
         continue;
       }
       const { run } = piece;

@@ -184,3 +184,15 @@ export function needsUpright(dataUrl: string): boolean {
   if (!decoded || docxImageType(decoded.mime) !== "jpg") return false;
   return jpegOrientation(decoded.bytes) !== 1;
 }
+
+/// 読めない画像の場所に置く字（33-13）。以前は知らせなしに飛ばしていて、絵が
+/// あったことも説明も残らなかった。説明が無ければファイル名
+export function missingImageText(alt: string, url: string): string {
+  let name = url.startsWith("data:") ? "" : (url.split("/").pop() ?? "");
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // `%` を含むだけの名前。書いたまま出す
+  }
+  return `［画像: ${alt.trim() || name || "読めません"}］`;
+}

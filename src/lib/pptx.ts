@@ -34,7 +34,7 @@ import {
   placeImage,
   type BodyLayout,
 } from "./slide-frame";
-import { dataUrlDimensions } from "./image-bytes";
+import { dataUrlDimensions, missingImageText } from "./image-bytes";
 import { DEFAULT_PPTX_SETTINGS } from "./pptx-settings";
 import { escapeHtml } from "./html-escape";
 
@@ -264,9 +264,9 @@ export async function readTemplateTheme(
 
 const THEME_PATH = "ppt/theme/theme1.xml";
 
-/// 読めた画像だけを返す（読めないものは飛ばす。書き出しは止めない）。
-/// 画像を data URL に解決する。**説明も一緒に運ぶ**（CFG-72）。
-type Placed = { data: string; alt: string };
+/// 画像を data URL に解決する。**説明も一緒に運ぶ**（CFG-72）。読めないものは
+/// 絵の場所に説明を字で置く（33-13。書き出しは止めない）。
+type Placed = { data: string | null; alt: string; url: string };
 
 async function embedImages(
   images: readonly SlideImage[],
@@ -274,8 +274,7 @@ async function embedImages(
 ): Promise<Placed[]> {
   const found: Placed[] = [];
   for (const image of images) {
-    const data = await resolveImage(image.url);
-    if (data) found.push({ data, alt: image.alt });
+    found.push({ ...image, data: await resolveImage(image.url) });
   }
   return found;
 }
@@ -518,9 +517,19 @@ function placeImages(
   sheet: SlideMetrics,
   caption = DEFAULT_PPTX_OPTIONS.decoration.imageCaption,
 ): void {
-  images.forEach(({ data, alt }, index) => {
+  images.forEach(({ data, alt, url }, index) => {
     const box = layout.images[index];
     if (!box) return;
+    if (!data) {
+      page.addText(missingImageText(alt, url), {
+        ...box,
+        fontSize: sheet.points.caption,
+        color: "tx2",
+        align: "center",
+        valign: "middle",
+      });
+      return;
+    }
     // 説明を出すぶんだけ絵を縮める（重ねると字が読めない）
     const captionH =
       caption && alt ? sheet.points.body / 72 + sheet.sizes.captionPad : 0;

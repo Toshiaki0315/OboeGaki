@@ -53,6 +53,16 @@ describe("TaskSection", () => {
     expect(props.onOpen).toHaveBeenCalledTimes(1);
   });
 
+  test("test_押しただけではチェックを付けない（失敗したら残って見える。33-12）", () => {
+    // 完了にできれば行ごと消える。できなかったのに付いたままだと、済んだように見える
+    setup();
+    const box = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "期限なし を完了にする",
+    });
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+  });
+
   test("test_無ければ案内", () => {
     setup({ tasks: [] });
     expect(screen.getByText("未完了のやることはありません")).toBeTruthy();

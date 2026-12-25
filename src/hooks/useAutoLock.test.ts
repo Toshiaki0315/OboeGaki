@@ -34,6 +34,16 @@ describe("useAutoLock", () => {
     expect(onLock).not.toHaveBeenCalled();
   });
 
+  test("test_スクロールだけで読んでいる間も施錠しない（33-14）", () => {
+    const onLock = vi.fn(async () => true);
+    renderHook(() => useAutoLock({ unlocked: true, minutes: 5, onLock }));
+    for (let i = 0; i < 4; i++) {
+      act(() => vi.advanceTimersByTime(3 * MINUTE));
+      document.body.dispatchEvent(new Event("wheel", { bubbles: true }));
+    }
+    expect(onLock).not.toHaveBeenCalled();
+  });
+
   test("test_解錠していなければ何もしない", () => {
     const onLock = vi.fn(async () => true);
     renderHook(() => useAutoLock({ unlocked: false, minutes: 5, onLock }));

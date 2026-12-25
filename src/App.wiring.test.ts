@@ -116,6 +116,25 @@ describe("App の配線", () => {
     expect(now.indexOf("!settled")).toBeLessThan(now.indexOf("lockForget()"));
   });
 
+  test("test_施錠・パスワードの変更・Qiita_の窓は_失敗をステータスに出す（33-14）", () => {
+    for (const [id, call] of [
+      ["qiita-publish", "openQiitaPublish"],
+      ["lock-password", "openLockPasswordChange"],
+      ["unlock-note", "unlockCurrent"],
+    ]) {
+      const start = source.indexOf(`"${id}": () =>`);
+      expect(start, id).toBeGreaterThan(-1);
+      const action = source.slice(start, source.indexOf(`${call}()`, start));
+      expect(action, id).toContain("runWithStatus(setStatus,");
+    }
+    // 施錠は自動でも走るので、中で受ける（鍵を消せなければ、施錠したと言わない）
+    const start = source.indexOf("async function lockNow(");
+    const now = source.slice(start, source.indexOf("\n  }\n", start));
+    expect(now).toMatch(
+      /try \{\s*await lockForget\(\);\s*\} catch \(error\) \{\s*setStatus\(failureText\("施錠", error\)\);\s*return false;/,
+    );
+  });
+
   test("test_保存できていない字があるまま_ファイルを読み直す操作へ進まない（32-1）", () => {
     const bodyOf = (name: string) => {
       const start = source.indexOf(`async function ${name}(`);

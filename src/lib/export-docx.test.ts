@@ -56,13 +56,15 @@ describe("buildDocx", () => {
     expect(xml).toContain("<w:pBdr>");
   });
 
-  test("test_画像は埋め込み_読めない画像は飛ばす_文字色は run の色", async () => {
+  test("test_画像は埋め込み_読めない画像は説明を字で残す_文字色は run の色（33-13）", async () => {
     const xml = await documentXml(
       '![絵](a.png)\n\n![無い](missing.png)\n\n<span style="color: #e53935">赤</span>\n',
       async (url) => (url === "a.png" ? PNG : null),
     );
     expect(xml).toContain("<w:drawing>");
     expect((xml.match(/<w:drawing>/g) ?? []).length).toBe(1);
+    expect(xml).toContain("［画像: 無い］");
+    expect(xml).not.toContain("［画像: 絵］");
     expect(xml).toContain('<w:color w:val="E53935"/>');
   });
 

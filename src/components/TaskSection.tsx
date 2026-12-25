@@ -43,6 +43,8 @@ export function TaskSection({
           <li key={`${task.path}:${task.line}`} className="task-row">
             <input
               type="checkbox"
+              // 完了にできれば行ごと消える。押しただけでは付けない（33-12）
+              checked={false}
               aria-label={`${task.text} を完了にする`}
               onChange={() => onComplete(task.path, task.line, task.text)}
             />

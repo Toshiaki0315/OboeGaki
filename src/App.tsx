@@ -1128,9 +1128,16 @@ function App() {
       );
       return false;
     }
-    await lockForget();
+    try {
+      await lockForget();
+    } catch (error) {
+      setStatus(failureText("施錠", error));
+      return false;
+    }
     setUnlocked(false);
-    if (open && isLockedPath(open)) noteCommands.closeNote();
+    // 待つ間に別のノートへ移っていることがあるので、いま開いているもので見る
+    const shown = currentPathRef.current;
+    if (shown && isLockedPath(shown)) noteCommands.closeNote();
     // 横に出した施錠ノートも閉じる（平文を画面に残さない）
     if (reference && isLockedPath(reference.path)) closeReference();
     setStatus("施錠しました");
@@ -1765,12 +1772,17 @@ function App() {
         void runWithStatus(setStatus, "Qiita 用の書き出し", () =>
           handleExportQiita(),
         ),
-      "qiita-publish": () => void openQiitaPublish(),
+      "qiita-publish": () =>
+        void runWithStatus(setStatus, "投稿の用意", () => openQiitaPublish()),
       "lock-now": () => void lockNow(),
       "lock-note": () =>
         void runWithStatus(setStatus, "施錠", () => lockCurrent()),
-      "unlock-note": () => void unlockCurrent(),
-      "lock-password": () => void openLockPasswordChange(),
+      "unlock-note": () =>
+        void runWithStatus(setStatus, "施錠を解除", () => unlockCurrent()),
+      "lock-password": () =>
+        void runWithStatus(setStatus, "パスワードの変更", () =>
+          openLockPasswordChange(),
+        ),
       print: () => void runWithStatus(setStatus, "印刷", () => handlePrint()),
       history: () => void openHistory(),
       trash: () => void handleTrash(),

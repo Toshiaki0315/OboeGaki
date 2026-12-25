@@ -613,6 +613,38 @@ describe("useNoteCommands", () => {
     expect(given.storage!.getItem(LAST_NOTE_KEY)).toBeNull();
   });
 
+  test.each([
+    ["1 件", ["/v/a.md"]],
+    ["まとめて", ["/v/a.md", "/v/c.md"]],
+  ])(
+    "test_ゴミ箱へ移した直後に開いた別のノートを閉じない_%s（33-14）",
+    async (_name, paths) => {
+      mocked.confirmDialog.mockResolvedValue(true);
+      mocked.trashNote.mockResolvedValue("/v/.trash/a.md");
+      let listed: () => void = () => {};
+      const given = input({
+        currentPath: "/v/a.md",
+        refreshLists: vi.fn(
+          () => new Promise<void>((resolve) => (listed = resolve)),
+        ),
+      });
+      const { result } = renderHook(() => useNoteCommands(given));
+      await act(() => result.current.openNote("/v/a.md"));
+      let trashing: Promise<void> = Promise.resolve();
+      await act(async () => {
+        trashing = result.current.trashMany(paths);
+      });
+      // 一覧の読み直しを待つ間に、別のノートを開いた
+      await act(() => result.current.openNote("/v/b.md"));
+      await act(async () => {
+        listed();
+        await trashing;
+      });
+      expect(result.current.doc).not.toBeNull();
+      expect(given.selectNote).toHaveBeenLastCalledWith("/v/b.md");
+    },
+  );
+
   test("test_ゴミ箱へ移せなければ予約を捨てない（24-5）", async () => {
     // 以前は移す前に予約を捨てていて、移すのに失敗すると未保存の字が消えた
     mocked.confirmDialog.mockResolvedValue(true);

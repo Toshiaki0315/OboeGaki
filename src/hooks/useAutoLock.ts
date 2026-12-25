@@ -1,4 +1,4 @@
-// 自動施錠（TASKS 13-3 / ADR-0062）。解錠している間、キーやポインタを触らないまま
+// 自動施錠（TASKS 13-3 / ADR-0062）。解錠している間、キー・ポインタ・スクロールを触らないまま
 // minutes 分が過ぎたら onLock を呼ぶ。狙いは「席を外した隙に読まれない」（決定 2）。
 //
 // タイマーはスリープ中に止まるので、**画面に戻った瞬間にも**最後に触った時刻から
@@ -52,11 +52,14 @@ export function useAutoLock({
     };
     window.addEventListener("keydown", touch, true);
     window.addEventListener("pointerdown", touch, true);
+    // 長いノートをスクロールだけで読んでいる間も「触っている」（33-14）
+    window.addEventListener("wheel", touch, { capture: true, passive: true });
     document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(check, CHECK_MS);
     return () => {
       window.removeEventListener("keydown", touch, true);
       window.removeEventListener("pointerdown", touch, true);
+      window.removeEventListener("wheel", touch, true);
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(timer);
     };

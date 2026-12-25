@@ -469,11 +469,9 @@ export function useNoteCommands(input: NoteCommandsInput) {
       status(String(error));
       return;
     }
-    // 移せてから予約を捨てる。解いたあとの保存で元の場所に蘇らせない
-    if (closing) sync.dropPending();
+    if (closing) leaveTrashed(path);
     release();
     await refreshLists();
-    if (closing) closeNote();
     status("");
   }
 
@@ -483,6 +481,15 @@ export function useNoteCommands(input: NoteCommandsInput) {
   async function holdForTrash(sync: NoteSyncPort): Promise<() => void> {
     await sync.flush();
     return sync.holdSaves();
+  }
+
+  /// 移せたノートの予約を捨てて閉じる。**保存の止めを解く前に**呼ぶ — 解いたあとの
+  /// 保存で元の場所に蘇らせない。一覧の読み直しを待ってから閉じると、その間に開いた
+  /// 別のノートを閉じた（33-14）
+  function leaveTrashed(path: string) {
+    if (shown.current !== path) return; // もう別のノートを見ている
+    latest.current.sync.dropPending();
+    closeNote();
   }
 
   /// 複数のノートをまとめてゴミ箱へ（一覧の複数選択をゴミ箱へ落とした）。
@@ -518,21 +525,18 @@ export function useNoteCommands(input: NoteCommandsInput) {
     const holding = currentPath !== null && targets.includes(currentPath);
     const release = holding ? await holdForTrash(sync) : () => {};
     const failed: string[] = [];
-    let closing = false;
     for (const path of targets) {
       try {
         await trashNote(vaultRoot, path);
-        if (path === currentPath) closing = true;
+        // 開いているノートは、移せたときだけ予約を捨てて閉じる（24-5）
+        if (path === currentPath) leaveTrashed(path);
       } catch (error) {
         failed.push(`${noteStem(path)}: ${String(error)}`);
       }
     }
-    // 開いているノートを移せたときだけ予約を捨てて閉じる（24-5）
-    if (closing) sync.dropPending();
     release();
     await refreshLists();
     clearSelection();
-    if (closing) closeNote();
     status(
       failed.length
         ? `${targets.length - failed.length} 件をゴミ箱へ移しました（移せなかった: ${failed.join("、")}）`

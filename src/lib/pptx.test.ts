@@ -340,6 +340,18 @@ describe("縦の用紙では縦に積む（TASKS 8-4 / GR-04）", () => {
   });
 });
 
+describe("読めない画像（33-13）", () => {
+  it("test_絵の場所に説明を字で置く_説明が無ければファイル名", async () => {
+    const { slide } = await open(
+      "## A\n\n本文\n\n![売上の図](a.png)\n\n![](attachments/%E5%9B%B3.png)\n",
+    );
+    const xml = await slide(1);
+    expect(xml).toContain("［画像: 売上の図］");
+    expect(xml).toContain("［画像: 図.png］");
+    expect(xml).toContain("本文");
+  });
+});
+
 describe("縦の用紙では画像を上に積む（GR-04 の残り）", () => {
   const doc = "## A\n\n本文の行。\n\n![写真](a.png)\n";
   const boxes = async (preset: PptxSettings["page"]["preset"]) => {
