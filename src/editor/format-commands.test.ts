@@ -38,6 +38,32 @@ describe("toggleWrap", () => {
     expect(press("*強調*", "強調", "*")).toBe("強調");
   });
 
+  // 両端の記号が別々の太字のものだと、`a** と **b` のように崩れていた（32-12）
+  test("test_太字が_2_つある範囲は_ひとつの太字にまとめる", () => {
+    expect(press("**a** と **b**", "**a** と **b**", "**")).toBe("**a と b**");
+    expect(press("**a** と **b**", "a** と **b", "**")).toBe("**a と b**");
+    expect(press("`a` と `b`", "`a` と `b`", "`")).toBe("`a と b`");
+    expect(press("::a:: と ::b::", "::a:: と ::b::", "::")).toBe("::a と b::");
+  });
+
+  test("test_中に太字のある範囲も_ひとつの太字にまとめる", () => {
+    expect(press("前 **a** 後", "前 **a** 後", "**")).toBe("**前 a 後**");
+    expect(press("前 *a* 後", "前 *a* 後", "*")).toBe("*前 a 後*");
+    // 違う記号と、コードの中は触らない
+    expect(press("前 *a* `2**3` 後", "前 *a* `2**3` 後", "**")).toBe(
+      "**前 *a* `2**3` 後**",
+    );
+  });
+
+  test("test_まとめたあと_もう一度押せば外れる", () => {
+    const text = "**a** と **b**";
+    const once = toggleWrap(text, 0, text.length, "**");
+    const joined = once.text;
+    expect(joined.slice(once.selectStart, once.selectEnd)).toBe("a と b");
+    const twice = toggleWrap(joined, once.selectStart, once.selectEnd, "**");
+    expect(twice.text).toBe("a と b");
+  });
+
   test("選択が無ければ記号だけ置いて間にキャレットを入れる", () => {
     expect(toggleWrap("あい", 1, 1, "**")).toEqual({
       start: 1,
@@ -186,6 +212,14 @@ describe("toggleCheckbox", () => {
 
   test("ただの行はリスト項目に変えたうえで付ける", () => {
     expect(toggleCheckbox("ただの文", "paragraph")).toBe("- [ ] ただの文");
+  });
+
+  test("test_引用の中では_引用の印のあとに付ける（32-12）", () => {
+    expect(toggleCheckbox("> - [ ] a", "list")).toBe("> - [x] a");
+    expect(toggleCheckbox("> - a", "list")).toBe("> - [ ] a");
+    expect(toggleCheckbox("> 文", "paragraph")).toBe("> - [ ] 文");
+    expect(toggleCheckbox("> > 1. a", "list")).toBe("> > 1. [ ] a");
+    expect(toggleCheckbox(">文", "paragraph")).toBe(">- [ ] 文");
   });
 
   test("見出しとコードはタスクにしない（事故防止）", () => {

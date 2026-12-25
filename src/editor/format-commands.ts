@@ -8,6 +8,7 @@ import type { StateCommand } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { colonContainers } from "../markdown/containers";
+import { pairedMarks, stripMarks } from "../markdown/inline-marks";
 import { codeLineTest, fenceLineRanges } from "./code-lines";
 import {
   ATX_HEADING_RE as HEADING_RE,
@@ -44,8 +45,18 @@ function isStrongOnly(marker: string, before: number, after: number): boolean {
   return marker === "*" && Math.min(before, after) === 2;
 }
 
+/// `text` の両端の記号が**ひとつの対**か。`**a** と **b**` の両端は別々の太字の
+/// もので、外すと `a** と **b` に崩れる（32-12）
+function isOnePair(text: string, marker: string): boolean {
+  const pairs = pairedMarks(text, marker);
+  if (pairs.length === 0) return true; // 空白で始まるなど。書いたとおりに外す
+  const [{ open, close }] = pairs;
+  return open.from === 0 && close.to === text.length;
+}
+
 /// 選択範囲を `marker` で囲む。既に囲まれていれば外す。
 /// 「外す」が無いと、間違えて押したときに戻す手段が Cmd+Z しかなくなる。
+/// 中に同じ記号の対があれば落としてから囲む（同じ記号は入れ子にできない。32-12）
 export function toggleWrap(
   text: string,
   start: number,
@@ -73,6 +84,10 @@ export function toggleWrap(
     text.slice(end, end + width) === marker &&
     !isStrongOnly(marker, starsBefore(text, start), starsAfter(text, end))
   ) {
+    const whole = text.slice(start - width, end + width);
+    if (!isOnePair(whole, marker)) {
+      return wrapped(whole, start - width, marker);
+    }
     return {
       start: start - width,
       end: end + width,
@@ -91,7 +106,8 @@ export function toggleWrap(
       marker,
       starsAfter(selected, 0),
       starsBefore(selected, selected.length),
-    )
+    ) &&
+    isOnePair(selected, marker)
   ) {
     const inner = selected.slice(width, selected.length - width);
     return {
@@ -103,12 +119,19 @@ export function toggleWrap(
     };
   }
 
+  return wrapped(selected, start, marker);
+}
+
+/// `start` から始まる `text` を、中の同じ記号を落として囲む。中身を選んだままにする
+function wrapped(text: string, start: number, marker: string): Replacement {
+  const inner = stripMarks(text, marker);
+  const selectStart = start + marker.length;
   return {
     start,
-    end,
-    text: `${marker}${selected}${marker}`,
-    selectStart: start + width,
-    selectEnd: end + width,
+    end: start + text.length,
+    text: `${marker}${inner}${marker}`,
+    selectStart,
+    selectEnd: selectStart + inner.length,
   };
 }
 
@@ -160,16 +183,25 @@ function headingParts(line: string): {
   return { indent, current: 0, body: line.slice(indent.length) };
 }
 
+/// 行頭の引用の印（入れ子もまとめて）
+const QUOTE_HEAD_RE = /^(?: {0,3}> ?)+/;
+
 /// 行の種類。呼び出し側が構文木から判定して渡す
 export type LineContext = "list" | "heading" | "code" | "paragraph";
 
 /// チェックボックスを切り替える（spec §5.4 の Cmd+Shift+T）。
 /// タスクなら往復、リスト項目なら付与、ただの行はリスト化して付与。
-/// 見出しとコードは変えない（事故防止）。
+/// 見出しとコードは変えない（事故防止）。引用の中では、引用の印のあとを見る
+/// （32-12。`- [ ] > - [ ] a` になっていた）
 export function toggleCheckbox(
   line: string,
   context: LineContext,
 ): string | null {
+  const quote = QUOTE_HEAD_RE.exec(line)?.[0];
+  if (quote) {
+    const inner = toggleCheckbox(line.slice(quote.length), context);
+    return inner === null ? null : quote + inner;
+  }
   const task = TASK_RE.exec(line);
   if (task) {
     const state = task[2] === " " ? "x" : " ";
