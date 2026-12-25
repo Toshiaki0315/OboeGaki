@@ -6,6 +6,7 @@
 // markdown-it に渡す前の本文を整える。
 
 import { markdown } from "@codemirror/lang-markdown";
+import type { SyntaxNode } from "@lezer/common";
 import { Table, TaskList } from "@lezer/markdown";
 import { colonContainers, type ColonContainer } from "../markdown/containers";
 import { relaxedAsterisk } from "../editor/relaxed-emphasis";
@@ -53,6 +54,39 @@ export function verbatimLines(text: string): Set<number> {
     },
   });
   return verbatim;
+}
+
+/// 終わりに閉じ忘れたコード・`$$`・コメントがあれば閉じた本文を返す（34-1）。
+/// 閉じの無い塊は文書の終わりまで続くので、別の本文の途中へ流し込む前に閉じないと、
+/// 流し込んだ先の続きが次の見出しごと飲み込まれる。引用やリストの中のものは、入れ物が
+/// 終われば一緒に終わるので見なくてよい
+export function closeDangling(text: string): string {
+  const last = parser.parse(text).topNode.lastChild;
+  const closer = last && missingCloser(last, text.slice(last.from, last.to));
+  return closer ? `${text.replace(/\n+$/, "")}\n${closer}\n` : text;
+}
+
+/// その塊に足りない閉じの行。閉じてあれば null
+function missingCloser(node: SyntaxNode, source: string): string | null {
+  switch (node.name) {
+    case "FencedCode": {
+      const marks = node.getChildren("CodeMark"); // 開きと、あれば閉じ
+      if (marks.length > 1) return null;
+      return source.slice(marks[0].from - node.from, marks[0].to - node.from);
+    }
+    case "MathBlock":
+      return /\n[ \t]*\$\$[ \t]*$/.test(source) ? null : "$$";
+    case "CommentBlock":
+      return source.includes("-->") ? null : "-->";
+    case "HTMLBlock": {
+      const tag = /^\s*<(script|pre|style)(?=[\s>]|$)/i.exec(source)?.[1];
+      return tag && !/<\/(?:script|pre|style)>/i.test(source)
+        ? `</${tag}>`
+        : null;
+    }
+    default:
+      return null;
+  }
 }
 
 /// 本文の行と、囲みを見るときに飛ばす行（verbatimLines）

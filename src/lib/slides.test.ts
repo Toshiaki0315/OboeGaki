@@ -1050,4 +1050,32 @@ describe("埋め込み（33-8 / ADR-0058）", () => {
       slides("## A\n\n![[無い]]\n\n```\n![[節]]\n```\n\n![[外]]\n"),
     ).toEqual([["content: A", "![[無い]]", "", "中身", "![[部品]]"]]);
   });
+
+  test.each([
+    ["コード", "子\n\n```js\nconst a = 1;\n"],
+    ["長いコードの囲み", "子\n\n~~~~\n```\n"],
+    ["数式", "子\n\n$$\nx = 1"],
+    ["コメント", "子\n\n<!-- 書きかけ"],
+    ["HTML", "子\n\n<pre>\n書きかけ\n"],
+  ])(
+    "test_閉じ忘れの%sがあるノートを埋め込んでも_親の続きは消えない（34-1）",
+    (_, child) => {
+      const parent = "## A\n\n![[子]]\n\n親の続き\n\n## B\n\n次の文\n";
+      const deck = splitDeck(parent, 2, new Map([["子", child]]));
+      expect(deck.slides.map((slide) => slide.title)).toEqual(["A", "B"]);
+      expect(deck.slides[0].blocks.map(said).slice(-1)).toEqual(["親の続き"]);
+      expect(deck.slides[1].blocks.map(said)).toEqual(["次の文"]);
+    },
+  );
+
+  test("test_閉じてあるコードと数式には何も足さない（34-1）", () => {
+    const child = "```\n子\n```\n\n$$\nx\n$$\n";
+    const parent = "## A\n\n![[子]]\n\n親\n";
+    const [slide] = splitDeck(parent, 2, new Map([["子", child]])).slides;
+    expect(slide.blocks).toEqual([
+      { kind: "code", text: "子", language: "" },
+      { kind: "code", text: "x", language: "" },
+      { kind: "paragraph", runs: [{ text: "親" }] },
+    ]);
+  });
 });

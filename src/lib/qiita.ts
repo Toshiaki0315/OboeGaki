@@ -28,7 +28,7 @@ import { bodyText, frontMatterRange } from "../markdown/front-matter";
 import { splitImageAlt } from "../markdown/image-size";
 import { splitEmbedTarget } from "../markdown/section";
 import { normalizeTag } from "../markdown/tag-name";
-import { containersOf } from "./container-lines";
+import { closeDangling, containersOf } from "./container-lines";
 import { firstHeadingLine, stripInline } from "./note-title";
 import { isSpanClose, parseColorSpan, spanStyleOf } from "./text-color";
 
@@ -221,7 +221,8 @@ function embedText(text: string, from: number, to: number, sink: Sink): string {
       tags: null,
       localImages: sink.localImages,
     });
-    return inner.replace(/\n+$/, "");
+    // 閉じ忘れたコードに、このノートの続きを飲み込ませない（34-1）
+    return closeDangling(inner).replace(/\n+$/, "");
   }
   return splitEmbedTarget(target).name;
 }

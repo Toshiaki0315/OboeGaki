@@ -179,6 +179,13 @@ describe("埋め込み（決定 4）", () => {
     );
   });
 
+  test("test_閉じ忘れのコードがあるノートを埋め込んでも_後の本文を飲み込まない（34-1）", () => {
+    const embeds = new Map([["部品", "前\n\n```js\nconst a = 1;\n"]]);
+    expect(draft("# 題\n\n![[部品]]\n\n後 [[b]]\n", embeds).body).toBe(
+      "前\n\n```js\nconst a = 1;\n```\n\n後 b\n",
+    );
+  });
+
   test("test_引けない埋め込みと文中の埋め込みは名前にする", () => {
     expect(draft("# 題\n\n![[無い]]\n\n文中の ![[部品]] も\n").body).toBe(
       "無い\n\n文中の 部品 も\n",

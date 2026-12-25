@@ -4,10 +4,11 @@
 //
 // - 展開は 1 段だけ（中の埋め込みは字のまま。HTML と同じ）
 // - 埋め込んだノートの `# 題` は、表紙や扉ではなく**枚の題**にする
+// - 閉じ忘れたコードや数式は、親の続きを飲み込まないように閉じる（34-1）
 // - 脚注の名前が親とぶつかったら、空いている番号に替える（32-7 と同じく混ぜない）
 
 import { bodyText } from "../markdown/front-matter";
-import { verbatimLines } from "./container-lines";
+import { closeDangling, verbatimLines } from "./container-lines";
 import { DEFINITION_RE } from "./footnotes";
 
 const EMBED_RE = /^([ \t]*)!\[\[([^\]|]+)\]\][ \t]*$/;
@@ -28,7 +29,11 @@ export function withEmbeds(
       const body = found && embeds.get(found[2].trim());
       if (!found || typeof body !== "string") return [line];
       // 前後の段落とくっつかないように空行で挟む。リストの中なら字下げも合わせる
-      const inner = embeddedLines(bodyText(body), splitLevel, labels);
+      const inner = embeddedLines(
+        closeDangling(bodyText(body)),
+        splitLevel,
+        labels,
+      );
       return ["", ...inner.map((one) => (one ? found[1] + one : one)), ""];
     })
     .join("\n");
