@@ -70,6 +70,7 @@ const STYLES: Record<string, Omit<Run, "text"> | undefined> = {
   StrongEm: { bold: true, italic: true },
   Strikethrough: { strike: true },
   InlineCode: { code: true },
+  Highlight: { highlight: true },
   Link: {}, // 行き先は linkTarget が読む
 };
 

@@ -9,7 +9,7 @@ export type Run = {
   italic?: boolean;
   strike?: boolean;
   code?: boolean;
-  /// `==印==`（Word は黄色の地。PowerPoint は今は捨てる）
+  /// マーカー `::印::`（Word も PowerPoint も黄色の地）
   highlight?: boolean;
   /// リンクの行き先（`[題](url)` の url）
   link?: string;

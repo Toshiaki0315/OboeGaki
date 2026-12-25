@@ -87,6 +87,69 @@ describe("文字色（ADR-0061）", () => {
   });
 });
 
+describe("マーカー（34-22）", () => {
+  const MARKED = '<a:highlight><a:srgbClr val="FFEB85"/></a:highlight>';
+  /// その字の run の `<a:rPr>…</a:rPr>`
+  const propsOf = (xml: string, text: string) =>
+    new RegExp(
+      `<a:r><a:rPr((?:(?!</a:r>).)*)</a:rPr><a:t>${text}</a:t>`,
+      "s",
+    ).exec(xml)?.[1] ?? "";
+
+  test("test_本文と箇条書きと小見出しのマーカーに_黄色の地が付く", async () => {
+    const { slide } = await open(
+      "## A\n\n素の字と::段落::です\n\n- ::項目::\n\n### ::小見出し::\n",
+    );
+    const xml = await slide(1);
+    for (const text of ["段落", "項目", "小見出し"]) {
+      expect(propsOf(xml, text), text).toContain(MARKED);
+    }
+    expect(propsOf(xml, "素の字と")).not.toContain("a:highlight");
+    expect(xml).not.toContain("::");
+  });
+
+  test("test_横並びの箱でも付く", async () => {
+    const { slide } = await open(
+      "## A\n\n### ::左::\n\n::左の字::\n\n### 右\n\n右の字\n",
+    );
+    const xml = await slide(1);
+    expect(propsOf(xml, "左")).toContain(MARKED);
+    expect(propsOf(xml, "左の字")).toContain(MARKED);
+    expect(propsOf(xml, "右の字")).not.toContain("a:highlight");
+  });
+
+  test("test_表の見出しと本体のセルでも付く", async () => {
+    const { slide } = await open("## A\n\n| ::頭:: |\n| --- |\n| ::体:: |\n");
+    const xml = await slide(1);
+    expect(propsOf(xml, "頭")).toContain(MARKED);
+    expect(propsOf(xml, "体")).toContain(MARKED);
+  });
+
+  test("test_字は黒にする（表の見出しの白い字は黄色の上で読めない）", async () => {
+    const { slide } = await open(
+      "## A\n\n::本文::\n\n| ::頭:: |\n| --- |\n| 体 |\n",
+    );
+    const xml = await slide(1);
+    const black = '<a:solidFill><a:srgbClr val="000000"/></a:solidFill>';
+    // 順番も決まっている（schema: 字の色 → highlight → 書体）
+    expect(propsOf(xml, "本文")).toContain(black + MARKED);
+    expect(propsOf(xml, "頭")).toContain(black + MARKED);
+  });
+
+  test("test_書いた文字色_リンク_コードは_マーカーの中でも残る", async () => {
+    const { slide } = await open(
+      '## A\n\n::<span style="color: #E53935">赤</span>と[題](https://example.com/a)と`code`::\n',
+    );
+    const xml = await slide(1);
+    expect(propsOf(xml, "赤")).toContain('<a:srgbClr val="E53935"/>');
+    expect(propsOf(xml, "赤")).toContain(MARKED);
+    expect(propsOf(xml, "題")).toContain("<a:hlinkClick");
+    expect(propsOf(xml, "題")).toContain(MARKED);
+    expect(propsOf(xml, "code")).toContain('typeface="Menlo"');
+    expect(propsOf(xml, "code")).toContain(MARKED);
+  });
+});
+
 describe("環境設定からの体裁（TASKS 8-2）", () => {
   const build = async (markdown: string, options: PptxOptions) => {
     const base64 = await buildPptx(

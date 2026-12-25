@@ -563,6 +563,16 @@ describe("splitDeck", () => {
     ]);
   });
 
+  test("test_マーカーは印を持ち_記号は出さない（34-22）", () => {
+    const deck = splitDeck("## A\n\n前の::印と**太い印**::の後\n");
+    expect(runsOf(deck.slides[0].blocks[0])).toEqual([
+      { text: "前の" },
+      { text: "印と", highlight: true },
+      { text: "太い印", highlight: true, bold: true },
+      { text: "の後" },
+    ]);
+  });
+
   test("test_リンクは行き先ごと持つ", () => {
     const deck = splitDeck("## A\n\n[覚書](https://example.com/a) を見る\n");
     expect(runsOf(deck.slides[0].blocks[0])).toEqual([

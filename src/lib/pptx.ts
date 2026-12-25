@@ -283,6 +283,10 @@ type Page = ReturnType<
   InstanceType<typeof import("pptxgenjs").default>["addSlide"]
 >;
 
+/// マーカー `::…::` の地と字の色（34-22）。地は HTML の `mark`（半透明の黄）を白い紙に
+/// 置いた色。**字の色も一緒に置く** — 表の見出しの白い字は、黄色の上で読めない
+const MARKER = { highlight: "FFEB85", color: "000000" };
+
 /// 装飾つきの 1 かたまりを pptxgenjs の形に直す（TASKS 5-1）。
 ///
 /// **書いた装飾をそのまま渡す。** 素の文字にすると、書いた人が PowerPoint
@@ -297,6 +301,7 @@ function textRun(run: Run, base: object, theme: SlideTheme) {
       ...(run.strike ? { strike: true } : {}),
       ...(run.code ? { fontFace: theme.mono } : {}),
       ...(run.link ? { hyperlink: { url: run.link } } : {}),
+      ...(run.highlight ? MARKER : {}),
       ...(run.color ? { color: run.color } : {}),
     },
   };
@@ -477,6 +482,7 @@ function placeBlocks(
               ...(run.strike ? { strike: "sngStrike" as const } : {}),
               ...(run.code ? { fontFace: theme.mono } : {}),
               ...(run.link ? { hyperlink: { url: run.link } } : {}),
+              ...(run.highlight ? MARKER : {}),
               ...(run.color ? { color: run.color } : {}),
             },
           })),
