@@ -575,6 +575,55 @@ describe("テンプレートの配色と書体（TASKS 5-6 / ADR-0045 案 A）",
     expect(theme).not.toContain('name="社内"><a:fillStyleLst');
   });
 
+  it("test_字はどれもテーマの文字色を指す（34-23）", async () => {
+    const { slide, count } = await open(
+      "# 表紙\n\n副題\n\n## A\n\n本文\n\n- 項目\n\n1. 番号\n\n| 頭 |\n| --- |\n| 体 |\n\n" +
+        "# 扉\n\n## B\n\n### 左\n\n左の字\n\n### 右\n\n右の字\n",
+    );
+    let xml = "";
+    for (let index = 1; index <= count; index++) xml += await slide(index);
+    const colorOf = (text: string) =>
+      new RegExp(
+        `<a:r><a:rPr(?:(?!</a:r>).)*?<a:(?:schemeClr|srgbClr) val="(\\w+)"(?:(?!</a:r>).)*<a:t>${text}</a:t>`,
+        "s",
+      ).exec(xml)?.[1];
+    for (const text of ["本文", "項目", "番号", "体", "左の字", "右の字"]) {
+      expect(colorOf(text), text).toBe("tx1");
+    }
+    for (const text of ["表紙", "扉"]) {
+      expect(colorOf(text), text).toBe("tx1");
+    }
+    expect(colorOf("頭")).toBe("bg1"); // 塗った地の上なので、紙の色
+    expect(xml).not.toContain('val="000000"');
+  });
+
+  it("test_表の中のリンクは_テーマのリンクの色のまま（34-23）", async () => {
+    const { slide } = await open(
+      "## A\n\n| 頭 |\n| --- |\n| 前 [題](https://example.com/a) |\n",
+    );
+    const xml = await slide(1);
+    const link = /<a:r><a:rPr((?:(?!<\/a:r>).)*)<a:t>題<\/a:t>/s.exec(xml)![1];
+    expect(link).toContain("<a:hlinkClick");
+    expect(link).not.toContain("<a:solidFill>");
+  });
+
+  it("test_テンプレートを当てたら_背景もその紙の色になる（34-23）", async () => {
+    // マスタに背景の指定が無いと、暗い配色で字だけ白くなり、白い紙に消える
+    const base64 = await buildPptx(
+      splitDeck("## A\n\n本文\n"),
+      async () => null,
+      DEFAULT_SLIDE_THEME,
+      await readTemplateTheme(await fakeTemplate()),
+    );
+    const zip = await JSZip.loadAsync(base64, { base64: true });
+    const master = await zip
+      .file("ppt/slideMasters/slideMaster1.xml")!
+      .async("string");
+    expect(master).toContain(
+      '<p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>',
+    );
+  });
+
   it("test_テンプレートでない zip は借りない（書き出しは止めない）", async () => {
     const zip = new JSZip();
     zip.file("hello.txt", "これは pptx ではない");

@@ -34,3 +34,16 @@ export function applyThemeParts(themeXml: string, parts: ThemeParts): string {
   if (!COLORS.test(themeXml) || !FONTS.test(themeXml)) return themeXml;
   return themeXml.replace(COLORS, parts.colors).replace(FONTS, parts.fonts);
 }
+
+/// マスタの背景をテーマの紙の色（`bg1`）にする（34-23）。
+///
+/// pptxgenjs のマスタには背景の指定が無く、白い紙になる。字はテーマの文字色を指すので、
+/// 紙の暗い配色を借りると白い紙に白い字になる。**レイアウトではなくマスタに置く** —
+/// レイアウトに置くと、PowerPoint の「デザイン」で替えたテーマの背景を隠してしまう
+export function withPaper(masterXml: string): string {
+  if (masterXml.includes("<p:bg>")) return masterXml;
+  return masterXml.replace(
+    "<p:cSld><p:spTree>",
+    '<p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>',
+  );
+}

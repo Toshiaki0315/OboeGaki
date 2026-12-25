@@ -22,7 +22,12 @@ import {
   UNTITLED,
 } from "./slides";
 import { DEFAULT_SLIDE_THEME, type SlideTheme } from "./slide-theme";
-import { applyThemeParts, themeParts, type ThemeParts } from "./slide-template";
+import {
+  applyThemeParts,
+  themeParts,
+  withPaper,
+  type ThemeParts,
+} from "./slide-template";
 import { slideMetrics, type SlideMetrics } from "./slide-grid";
 import {
   bodyFrames,
@@ -154,8 +159,16 @@ export async function buildPptx(
       : {}),
   });
 
+  // **字の色の既定はテーマの文字色**（34-23 / ADR-0045）。枚ごとに置く — 指定の無い字を
+  // pptxgenjs は黒の固定で書くので、暗いテーマに替えると読めなくなる
+  const addSlide = (masterName?: string): Page => {
+    const page = pptx.addSlide(masterName ? { masterName } : undefined);
+    page.color = TEXT;
+    return page;
+  };
+
   if (deck.title || deck.subtitle) {
-    const cover = pptx.addSlide();
+    const cover = addSlide();
     cover.addText(deck.title || UNTITLED, {
       x: sheet.margin,
       y: sheet.coverTitleY,
@@ -180,7 +193,7 @@ export async function buildPptx(
   for (const slide of deck.slides) {
     // 扉は題だけを大きく真ん中に（TASKS 5-3）
     if (slide.kind === "section") {
-      const divider = pptx.addSlide({ masterName: MASTER });
+      const divider = addSlide(MASTER);
       divider.addText(slide.title, {
         x: sheet.margin,
         y: sheet.height / 2 - sheet.titleH / 2,
@@ -194,7 +207,7 @@ export async function buildPptx(
       if (slide.notes) divider.addNotes(slide.notes);
       continue;
     }
-    const page = pptx.addSlide({ masterName: MASTER });
+    const page = addSlide(MASTER);
     page.addText(slide.title, {
       x: sheet.margin,
       y: sheet.titleY,
@@ -241,6 +254,10 @@ async function paintWith(base64: string, parts: ThemeParts): Promise<string> {
     const file = zip.file(THEME_PATH);
     if (!file) return base64;
     zip.file(THEME_PATH, applyThemeParts(await file.async("string"), parts));
+    const master = zip.file(MASTER_PATH);
+    if (master) {
+      zip.file(MASTER_PATH, withPaper(await master.async("string")));
+    }
     return await zip.generateAsync({ type: "base64" });
   } catch {
     return base64;
@@ -263,6 +280,7 @@ export async function readTemplateTheme(
 }
 
 const THEME_PATH = "ppt/theme/theme1.xml";
+const MASTER_PATH = "ppt/slideMasters/slideMaster1.xml";
 
 /// 画像を data URL に解決する。**説明も一緒に運ぶ**（CFG-72）。読めないものは
 /// 絵の場所に説明を字で置く（33-13。書き出しは止めない）。
@@ -282,6 +300,9 @@ async function embedImages(
 type Page = ReturnType<
   InstanceType<typeof import("pptxgenjs").default>["addSlide"]
 >;
+
+/// テーマの文字色
+const TEXT = "tx1";
 
 /// マーカー `::…::` の地と字の色（34-22）。地は HTML の `mark`（半透明の黄）を白い紙に
 /// 置いた色。**字の色も一緒に置く** — 表の見出しの白い字は、黄色の上で読めない
@@ -477,6 +498,9 @@ function placeBlocks(
             text: run.text,
             options: {
               ...(breakBefore ? { softBreakBefore: true } : {}),
+              // 表は枚の既定の色を見ない（34-23）。見出しの行はセルの色、リンクは
+              // テーマのリンクの色に任せる
+              ...(index > 0 && !run.link ? { color: TEXT } : {}),
               ...(run.bold || index === 0 ? { bold: true } : {}),
               ...(run.italic ? { italic: true } : {}),
               ...(run.strike ? { strike: "sngStrike" as const } : {}),
