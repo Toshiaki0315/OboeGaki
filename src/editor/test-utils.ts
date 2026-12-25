@@ -8,7 +8,23 @@ import {
   type Extension,
   type StateCommand,
 } from "@codemirror/state";
+import { ParseContext } from "@codemirror/language";
 import { markdownConfig } from "./extensions";
+
+/// 解析を時間で打ち切らせない。CodeMirror は状態を作るとき 20ms で解析を切り上げる
+/// ので、テストを並べて走らせて重いと、装飾が途中までしか付かずに落ちた（同じ揺れを
+/// 4 回踏んだ）。**切り上げる位置**（はじめの 3,000 字）は変えない — 途中までの木を
+/// 試すテストはそのまま効く
+type Work = (until: number | (() => boolean), upto?: number) => boolean;
+const context = ParseContext.prototype as unknown as { work: Work };
+const originalWork = context.work;
+context.work = function (this: unknown, until, upto) {
+  return originalWork.call(
+    this,
+    typeof until === "number" ? Math.max(until, 10_000) : until,
+    upto,
+  );
+};
 
 /// 本番と同じ Markdown の解析
 export const LANG: Extension = markdownConfig();
