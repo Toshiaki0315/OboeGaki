@@ -73,6 +73,22 @@ describe("usePreferences", () => {
     );
   });
 
+  test("test_既定に戻すと_頼み先と議事録のモデルも戻る（32-16）", () => {
+    const storage = fakeStorage();
+    const { result } = renderHook(() => usePreferences(storage));
+    act(() =>
+      result.current.changeSettings({
+        llmEngine: "fm",
+        minutesModel: "gemma3:12b",
+      }),
+    );
+    act(() => result.current.resetPreferences());
+    expect(result.current.settings.llmEngine).toBe(DEFAULT_SETTINGS.llmEngine);
+    expect(result.current.settings.minutesModel).toBe(
+      DEFAULT_SETTINGS.minutesModel,
+    );
+  });
+
   test("test_PowerPoint_の設定は別の鍵で覚え_既定に戻せる", () => {
     const storage = fakeStorage();
     const { result } = renderHook(() => usePreferences(storage));

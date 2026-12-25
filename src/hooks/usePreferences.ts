@@ -52,28 +52,23 @@ export function usePreferences(storage: Storage = localStorage) {
   }
 
   function resetPreferences() {
-    // ダイアログに出ている項目だけを既定へ（ペイン幅や開閉は触らない）
+    // ダイアログに出ている項目を既定へ。**戻さないものだけを挙げる** — 戻すほうを
+    // 並べていて、設定を足すたびに漏れた（21-4・32-16）
+    const {
+      listWidth,
+      outlineWidth,
+      notesVisible,
+      treesVisible,
+      slideTemplate,
+    } = settingsRef.current;
     changeSettings({
-      theme: DEFAULT_SETTINGS.theme,
-      contentWidth: DEFAULT_SETTINGS.contentWidth,
-      bodyFont: DEFAULT_SETTINGS.bodyFont,
-      monoFont: DEFAULT_SETTINGS.monoFont,
-      tabWidth: DEFAULT_SETTINGS.tabWidth,
-      indentedCode: DEFAULT_SETTINGS.indentedCode,
-      lineSpacing: DEFAULT_SETTINGS.lineSpacing,
-      historyMinutes: DEFAULT_SETTINGS.historyMinutes,
-      trashDays: DEFAULT_SETTINGS.trashDays,
-      llmModel: DEFAULT_SETTINGS.llmModel,
-      llmPort: DEFAULT_SETTINGS.llmPort,
-      llmContext: DEFAULT_SETTINGS.llmContext,
-      llmTimeoutMinutes: DEFAULT_SETTINGS.llmTimeoutMinutes,
-      llmKeepAlive: DEFAULT_SETTINGS.llmKeepAlive,
-      ocrEngine: DEFAULT_SETTINGS.ocrEngine,
-      // 一般・アシスタントのタブに出ているのに戻していなかった 4 つ（21-4）
-      lineNumbers: DEFAULT_SETTINGS.lineNumbers,
-      captureShortcut: DEFAULT_SETTINGS.captureShortcut,
-      assistantEnabled: DEFAULT_SETTINGS.assistantEnabled,
-      confirmHandoff: DEFAULT_SETTINGS.confirmHandoff,
+      ...DEFAULT_SETTINGS,
+      // ペインの幅と開閉は窓の側で変えるもの、ひな形は PowerPoint のタブのもの
+      listWidth,
+      outlineWidth,
+      notesVisible,
+      treesVisible,
+      slideTemplate,
     });
     changeFontSize(DEFAULT_FONT_PX);
   }
