@@ -8,7 +8,8 @@
 // onSubmit(新しい / 入れたパスワード, 今のパスワード（change のときだけ）)。違えば
 // 理由の文字で reject する。
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { imeEnterGuard } from "../lib/ime";
 import { Dialog } from "./Dialog";
 
 export type LockPasswordMode = "create" | "enter" | "change";
@@ -25,6 +26,8 @@ export function LockPasswordDialog({
   onSubmit: (password: string, current: string) => Promise<void>;
   onClose: () => void;
 }) {
+  // 変換を確定する Enter を見分ける（T5。見分け方は lib/ime）
+  const ime = useMemo(() => imeEnterGuard(), []);
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
@@ -65,9 +68,10 @@ export function LockPasswordDialog({
         autoComplete="off"
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
+        onCompositionEnd={(event) => ime.onCompositionEnd(event.nativeEvent)}
         onKeyDown={(event) => {
           // 変換を確定する Enter では送らない（T5）
-          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          if (event.key !== "Enter" || ime.isImeKey(event.nativeEvent)) return;
           event.preventDefault();
           void submit();
         }}

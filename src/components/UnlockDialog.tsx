@@ -1,7 +1,8 @@
 // 施錠ノートを開く前にパスワードを聞く窓（TASKS 13-3 / ADR-0062）。
 // パスワードは保管フォルダに 1 つ（決定 1）。解錠は親（onUnlock）が Rust に頼む。
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { imeEnterGuard } from "../lib/ime";
 import { Dialog } from "./Dialog";
 
 export function UnlockDialog({
@@ -15,6 +16,8 @@ export function UnlockDialog({
   onUnlock: (password: string) => Promise<void>;
   onClose: () => void;
 }) {
+  // 変換を確定する Enter を見分ける（T5。見分け方は lib/ime）
+  const ime = useMemo(() => imeEnterGuard(), []);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,9 +46,12 @@ export function UnlockDialog({
             autoComplete="off"
             value={password}
             onChange={(event) => setPassword(event.currentTarget.value)}
+            onCompositionEnd={(event) =>
+              ime.onCompositionEnd(event.nativeEvent)
+            }
             onKeyDown={(event) => {
               // 変換を確定する Enter では送らない（T5）
-              if (event.key !== "Enter" || event.nativeEvent.isComposing)
+              if (event.key !== "Enter" || ime.isImeKey(event.nativeEvent))
                 return;
               event.preventDefault();
               void unlock();

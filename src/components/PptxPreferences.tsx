@@ -5,11 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { confirmDialog } from "../lib/ipc";
 import { APP_NAME } from "../lib/app-name";
-import {
-  MAX_PAGE_IN,
-  MIN_PAGE_IN,
-  type PptxSettings,
-} from "../lib/pptx-settings";
+import { pageSideRange, type PptxSettings } from "../lib/pptx-settings";
 import type { Settings } from "../lib/settings";
 import { slideMetrics } from "../lib/slide-grid";
 import { overflowingSlides } from "../lib/slide-lint";
@@ -109,12 +105,14 @@ export function PptxPreferences({
     if (!source.trim()) return null;
     return previewOf(source, previewSettings);
   }, [previewSettings, previewOwn, previewSample, noteText]);
+  /// いま見せる枚（無いこともある。空のノート）
+  const page = preview?.pages[Math.min(previewPage, preview.pages.length - 1)];
 
   return (
     <div className="pref-page">
       <h3 className="pref-section">用紙</h3>
       <p className="pref-note">
-        スライドの大きさ。変えると余白と字の大きさも一緒に 組み直します。
+        {"スライドの大きさ。変えると余白と字の大きさも一緒に組み直します。"}
       </p>
       <div className="preferences-fields">
         <label>
@@ -142,8 +140,7 @@ export function PptxPreferences({
             <span>幅と高さ（インチ）</span>
             <span className="pref-vault-row">
               <NumberField
-                min={MIN_PAGE_IN}
-                max={MAX_PAGE_IN}
+                {...pageSideRange(pptxSettings.page.customHeightIn)}
                 step={0.1}
                 value={pptxSettings.page.customWidthIn}
                 onChange={(next) =>
@@ -153,8 +150,7 @@ export function PptxPreferences({
                 }
               />
               <NumberField
-                min={MIN_PAGE_IN}
-                max={MAX_PAGE_IN}
+                {...pageSideRange(pptxSettings.page.customWidthIn)}
                 step={0.1}
                 value={pptxSettings.page.customHeightIn}
                 onChange={(next) =>
@@ -199,7 +195,7 @@ export function PptxPreferences({
           </select>
         </label>
       </div>
-      {preview !== null && preview.pages.length > 0 && (
+      {previewSettings !== null && (
         <div className="preview-panel">
           <div className="preview-tabs">
             {SAMPLE_DECKS.map((sample, index) => (
@@ -229,33 +225,38 @@ export function PptxPreferences({
               このノート
             </button>
           </div>
-          <SlidePreview
-            page={
-              preview.pages[Math.min(previewPage, preview.pages.length - 1)]
-            }
-            view={preview}
-          />
-          <div className="preview-pager">
-            <button
-              disabled={previewPage <= 0}
-              onClick={() => setPreviewPage((at) => at - 1)}
-            >
-              ◀
-            </button>
-            <span>
-              {Math.min(previewPage, preview.pages.length - 1) + 1} /{" "}
-              {preview.pages.length}
-            </span>
-            <button
-              disabled={previewPage >= preview.pages.length - 1}
-              onClick={() => setPreviewPage((at) => at + 1)}
-            >
-              ▶
-            </button>
-          </div>
+          {page && preview ? (
+            <>
+              <SlidePreview page={page} view={preview} />
+              <div className="preview-pager">
+                <button
+                  disabled={previewPage <= 0}
+                  onClick={() => setPreviewPage((at) => at - 1)}
+                >
+                  ◀
+                </button>
+                <span>
+                  {Math.min(previewPage, preview.pages.length - 1) + 1} /{" "}
+                  {preview.pages.length}
+                </span>
+                <button
+                  disabled={previewPage >= preview.pages.length - 1}
+                  onClick={() => setPreviewPage((at) => at + 1)}
+                >
+                  ▶
+                </button>
+              </div>
+            </>
+          ) : (
+            // 切り替えごと消すと、見本に戻れない（32-17）
+            <p className="pref-note">
+              {"下絵にする枚がありません。見出しか本文を書くと出ます。"}
+            </p>
+          )}
           <p className="pref-note">
-            形と収まり具合の目安です。**字の幅は見積もり**で、
-            本物の書体で組むのは PowerPoint 側です。
+            {
+              "形と収まり具合の目安です。字の幅は見積もりで、本物の書体で組むのは PowerPoint 側です。"
+            }
           </p>
         </div>
       )}

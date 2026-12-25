@@ -4,7 +4,8 @@
 // 限定共有で出ること（決定 2）・載らない画像（決定 3。**黙って壊れたリンクを出さない**）。
 // 送るのは親（onPublish）。失敗したら理由を出して窓は残す（直して押し直せる）。
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { imeEnterGuard } from "../lib/ime";
 import type { QiitaDraft } from "../lib/qiita";
 import { Dialog } from "./Dialog";
 
@@ -24,6 +25,8 @@ export function QiitaPublishDialog({
   onPublish: (tags: string[]) => Promise<void>;
   onClose: () => void;
 }) {
+  // 変換を確定する Enter を見分ける（T5。見分け方は lib/ime）
+  const ime = useMemo(() => imeEnterGuard(), []);
   const [tags, setTags] = useState<string[]>(draft.tags.slice(0, MAX_TAGS));
   const [adding, setAdding] = useState("");
   const [busy, setBusy] = useState(false);
@@ -82,9 +85,12 @@ export function QiitaPublishDialog({
             value={adding}
             disabled={tags.length >= MAX_TAGS}
             onChange={(event) => setAdding(event.currentTarget.value)}
+            onCompositionEnd={(event) =>
+              ime.onCompositionEnd(event.nativeEvent)
+            }
             onKeyDown={(event) => {
               // 変換を確定する Enter では足さない（T5）
-              if (event.key !== "Enter" || event.nativeEvent.isComposing)
+              if (event.key !== "Enter" || ime.isImeKey(event.nativeEvent))
                 return;
               event.preventDefault();
               addTag();

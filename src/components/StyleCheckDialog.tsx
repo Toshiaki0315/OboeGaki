@@ -37,8 +37,9 @@ export function StyleCheckDialog({
         ))}
       </ul>
       <p className="dialog-text">
-        指摘するだけで、直しはしません。書き換えるかどうかは
-        書いた人が決めます。
+        {
+          "指摘するだけで、直しはしません。書き換えるかどうかは書いた人が決めます。"
+        }
       </p>
     </Dialog>
   );

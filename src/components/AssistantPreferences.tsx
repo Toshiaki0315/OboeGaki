@@ -44,8 +44,9 @@ export function AssistantPreferences({
         AI アシスタントを使う
       </label>
       <p className="pref-note">
-        Ollama か macOS の AI（fm）に、要約やレビューを頼みます。やり取りは
-        このパソコンの中だけで行われ、ノートは外へ出ません。
+        {
+          "Ollama か macOS の AI（fm）に、要約やレビューを頼みます。やり取りはこのパソコンの中だけで行われ、ノートは外へ出ません。"
+        }
       </p>
       {/* **まとめて押せなくする。** 1 つずつ disabled を付けると、
         あとで足した欄に付け忘れる */}
@@ -180,8 +181,9 @@ export function AssistantPreferences({
       </fieldset>
       <h3 className="pref-section">外のサービス</h3>
       <p className="pref-note">
-        本文を右クリックして選んだところを、外の生成 AI や Google
-        へ渡せます。**渡すのは選んだところだけ**で、 押したときしか出ません。
+        {
+          "本文を右クリックして選んだところを、外の生成 AI や Google へ渡せます。渡すのは選んだところだけで、押したときしか出ません。"
+        }
       </p>
       <div className="preferences-fields">
         <label>

@@ -5,6 +5,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import type { QiitaDraft } from "../lib/qiita";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 import { QiitaPublishDialog } from "./QiitaPublishDialog";
 
 const DRAFT: QiitaDraft = {
@@ -63,6 +64,8 @@ describe("QiitaPublishDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tauri を外す" }));
     const field = screen.getByLabelText("タグを足す");
     fireEvent.change(field, { target: { value: "#React" } });
+    pressRightAfterComposition(field, "Enter"); // 変換の確定では足さない（32-17）
+    expect(screen.queryByRole("button", { name: "React を外す" })).toBeNull();
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.change(field, { target: { value: "rust" } });
     fireEvent.keyDown(field, { key: "Enter" });

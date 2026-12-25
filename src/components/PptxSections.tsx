@@ -25,8 +25,9 @@ export function PptxSplitSection({ pptxSettings, patch }: SectionProps) {
     <>
       <h3 className="pref-section">スライドの分け方</h3>
       <p className="pref-note">
-        どの見出しで 1 枚に分けるか。浅い見出しは扉、深い見出しは
-        枚の中の小見出しになります。
+        {
+          "どの見出しで 1 枚に分けるか。浅い見出しは扉、深い見出しは枚の中の小見出しになります。"
+        }
       </p>
       <div className="preferences-fields">
         <label>
@@ -55,8 +56,9 @@ export function PptxDensitySection({ pptxSettings, patch }: SectionProps) {
     <>
       <h3 className="pref-section">1 枚に載せる量</h3>
       <p className="pref-note">
-        収まらないぶんは**次の枚へ送ります**（字を縮めたり、
-        書いた文を削ったりはしません）。
+        {
+          "収まらないぶんは次の枚へ送ります（字を縮めたり、書いた文を削ったりはしません）。"
+        }
       </p>
       <div className="preferences-fields">
         <label>
@@ -132,8 +134,9 @@ export function PptxThemeSection({
     <>
       <h3 className="pref-section">見た目</h3>
       <p className="pref-note">
-        色と書体。**ノートの front matter に書いてあれば
-        そちらが勝ちます**（そのノートだけ変えたいとき）。
+        {
+          "色と書体。ノートの front matter に書いてあればそちらが勝ちます（そのノートだけ変えたいとき）。"
+        }
       </p>
       <div className="preferences-fields">
         <label>
@@ -251,7 +254,7 @@ export function PptxFooterSection({ pptxSettings, patch }: SectionProps) {
     <>
       <h3 className="pref-section">フッタ</h3>
       <p className="pref-note">
-        どの枚にも同じように入る帯。空にすると、ノートの題名が 入ります。
+        {"どの枚にも同じように入る帯。空にすると、ノートの題名が入ります。"}
       </p>
       <div className="preferences-fields">
         <label>
@@ -306,8 +309,9 @@ export function PptxNotesSection({
     <>
       <h3 className="pref-section">発表者ノート</h3>
       <p className="pref-note">
-        スライドに載らなかった本文の行き先。ノートの本文
-        （`.md`）は、どちらにしても変わりません。
+        {
+          "スライドに載らなかった本文の行き先。ノートの本文（.md）は、どちらにしても変わりません。"
+        }
       </p>
       <div className="preferences-fields">
         <label>
@@ -332,8 +336,9 @@ export function PptxLintSection({ pptxSettings, patch }: SectionProps) {
     <>
       <h3 className="pref-section">書き出す前のチェック</h3>
       <p className="pref-note">
-        文字が枠に収まるかを見ます。**当たりをつけるだけ**の
-        見積もりなので、多めに知らせます。
+        {
+          "文字が枠に収まるかを見ます。当たりをつけるだけの見積もりなので、多めに知らせます。"
+        }
       </p>
       <div className="preferences-fields">
         <label>
@@ -390,7 +395,7 @@ export function PptxDecorationSection({ pptxSettings, patch }: SectionProps) {
                 })
               }
             />
-            画像の下に説明（`![説明](…)`）を出す
+            {"画像の下に説明（![説明](…)）を出す"}
           </span>
         </label>
       </div>

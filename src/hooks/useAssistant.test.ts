@@ -230,6 +230,39 @@ describe("useAssistant", () => {
     expect(result.current.thinking).toBe(true);
   });
 
+  test("test_続けて_2_度押しても_1_回しか頼まない（32-17）", async () => {
+    // 材料を探している・書き切っている間は、まだ「考えています」になっていない
+    mocked.searchNotes.mockResolvedValue({
+      hits: [{ path: "予算.md", title: "予算", snippet: "" }],
+      unreadable: [],
+    });
+    mocked.readNote.mockResolvedValue("予算の本文");
+    // 2 回目は Rust が「もう走っている」と断る
+    mocked.llmGenerate.mockResolvedValueOnce(true).mockResolvedValue(false);
+    const { result } = renderHook(() => useAssistant(input()));
+    act(() => result.current.setQuestion("予算はいくら？"));
+    await act(async () => {
+      await Promise.all([
+        result.current.askQuestion(),
+        result.current.askQuestion(),
+      ]);
+    });
+    expect(mocked.llmGenerate).toHaveBeenCalledTimes(1);
+    expect(result.current.thinking).toBe(true);
+
+    mocked.llmGenerate.mockClear();
+    mocked.llmGenerate.mockResolvedValueOnce(true).mockResolvedValue(false);
+    const other = renderHook(() => useAssistant(input()));
+    await act(async () => {
+      await Promise.all([
+        other.result.current.ask("summary"),
+        other.result.current.ask("summary"),
+      ]);
+    });
+    expect(mocked.llmGenerate).toHaveBeenCalledTimes(1);
+    expect(other.result.current.thinking).toBe(true);
+  });
+
   test("test_材料の無い問いには答えさせない", async () => {
     const given = input();
     mocked.searchNotes.mockResolvedValue({ hits: [], unreadable: [] });

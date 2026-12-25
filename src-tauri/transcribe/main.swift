@@ -12,7 +12,10 @@
 //   5 = ファイルを読めない / 6 = 文字起こしに失敗
 //
 //   oboegaki-transcribe --probe         使えるかだけを見る（何もダウンロードしない）
-//   oboegaki-transcribe <音声か動画>     文字起こし
+//   oboegaki-transcribe <音声か動画> [作業フォルダ]     文字起こし
+//
+// 作業フォルダには、動画から取り出した音声を置く。**片付けるのは呼んだ側**（止めるときは
+// このプロセスごと殺されるので、自分では消せない。32-17）
 
 import AVFoundation
 import Foundation
@@ -38,35 +41,33 @@ func japanese() async -> Locale? {
 
 /// 動画など AVAudioFile が直に読めない入れ物は、音声だけを一時の .m4a に書き出して読む
 @available(macOS 26, *)
-func audioFile(_ url: URL) async throws -> (AVAudioFile, URL?) {
+func audioFile(_ url: URL, workspace: URL) async throws -> AVAudioFile {
     if let file = try? AVAudioFile(forReading: url) {
-        return (file, nil)
+        return file
     }
     let asset = AVURLAsset(url: url)
     guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
         fail(5, "音声を取り出せません: \(url.lastPathComponent)")
     }
-    let temporary = FileManager.default.temporaryDirectory
+    let temporary = workspace
         .appendingPathComponent(UUID().uuidString)
         .appendingPathExtension("m4a")
     try await export.export(to: temporary, as: .m4a)
-    return (try AVAudioFile(forReading: temporary), temporary)
+    return try AVAudioFile(forReading: temporary)
 }
 
 @available(macOS 26, *)
-func run(_ path: String) async {
+func run(_ path: String, workspace: URL) async {
     guard let locale = await japanese() else {
         fail(4, "日本語の音声認識の言語データが入っていません")
     }
     let url = URL(fileURLWithPath: path)
     let file: AVAudioFile
-    let temporary: URL?
     do {
-        (file, temporary) = try await audioFile(url)
+        file = try await audioFile(url, workspace: workspace)
     } catch {
         fail(5, "ファイルを読めません: \(error.localizedDescription)")
     }
-    defer { if let temporary { try? FileManager.default.removeItem(at: temporary) } }
     emit("duration\t\(Double(file.length) / file.fileFormat.sampleRate)")
 
     let transcriber = SpeechTranscriber(
@@ -102,13 +103,18 @@ func run(_ path: String) async {
 struct Transcribe {
     static func main() async {
         let args = CommandLine.arguments
-        guard args.count == 2 else { fail(2, "使い方: oboegaki-transcribe --probe | <音声か動画>") }
+        guard (2...3).contains(args.count) else {
+            fail(2, "使い方: oboegaki-transcribe --probe | <音声か動画> [作業フォルダ]")
+        }
         guard #available(macOS 26, *) else { fail(3, "文字起こしには macOS 26 以降が要ります") }
         if args[1] == "--probe" {
             guard await japanese() != nil else { fail(4, "日本語の音声認識の言語データが入っていません") }
             exit(0)
         }
-        await run(args[1])
+        let workspace = args.count == 3
+            ? URL(fileURLWithPath: args[2], isDirectory: true)
+            : FileManager.default.temporaryDirectory
+        await run(args[1], workspace: workspace)
         exit(0)
     }
 }

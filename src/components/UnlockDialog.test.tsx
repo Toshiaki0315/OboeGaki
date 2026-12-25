@@ -3,6 +3,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 import { UnlockDialog } from "./UnlockDialog";
 
 function setup(onUnlock = vi.fn(async () => {})) {
@@ -27,6 +28,7 @@ describe("UnlockDialog", () => {
     const { onUnlock } = setup();
     fireEvent.change(field(), { target: { value: "合言葉" } });
     fireEvent.keyDown(field(), { key: "Enter", isComposing: true });
+    pressRightAfterComposition(field(), "Enter"); // WebKit の届き方（32-17）
     expect(onUnlock).not.toHaveBeenCalled();
     fireEvent.keyDown(field(), { key: "Enter" });
     await waitFor(() => expect(onUnlock).toHaveBeenCalledWith("合言葉"));

@@ -123,8 +123,9 @@ export function AssistantPane({
             まだ何も出ていないときにだけ意味がある */}
           {!thinking && !answer && (
             <p className="assistant-note">
-              要約とレビューはこのノートだけを読みます。質問は索引で
-              材料を探して読ませます。 本文は書き換えません。
+              {
+                "要約とレビューはこのノートだけを読みます。質問は索引で材料を探して読ませます。本文は書き換えません。"
+              }
             </p>
           )}
           {sources.length > 0 && (
@@ -164,8 +165,9 @@ export function AssistantPane({
             ))}
             {related.length === 0 && (
               <li className="no-hits">
-                関連するノートはありません。タグを付けるか `[[ノート名]]`
-                で結ぶと出ます。
+                {
+                  "関連するノートはありません。タグを付けるか [[ノート名]] で結ぶと出ます。"
+                }
               </li>
             )}
           </ul>

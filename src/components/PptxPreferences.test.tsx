@@ -37,6 +37,44 @@ describe("PptxPreferences", () => {
     });
   });
 
+  test("test_CFG-04_縦横の比が_4_倍を超える用紙は_欄を離れたときに丸める（32-17）", () => {
+    const page = {
+      ...DEFAULT_PPTX_SETTINGS.page,
+      preset: "custom" as const,
+      customWidthIn: 10,
+      customHeightIn: 5,
+    };
+    const props = setup({ pptxSettings: { ...DEFAULT_PPTX_SETTINGS, page } });
+    const [width, height] = screen.getAllByRole("spinbutton");
+    fireEvent.change(width, { target: { value: "50" } });
+    expect(props.onChangePptxSettings).not.toHaveBeenCalled();
+    fireEvent.blur(width);
+    expect(props.onChangePptxSettings).toHaveBeenLastCalledWith({
+      page: { ...page, customWidthIn: 20 },
+    });
+    fireEvent.change(height, { target: { value: "0" } });
+    fireEvent.blur(height);
+    expect(props.onChangePptxSettings).toHaveBeenLastCalledWith({
+      page: { ...page, customHeightIn: 2.5 },
+    });
+  });
+
+  test("test_下絵にする枚が無いノートでも_切り替えは消えない（32-17）", () => {
+    vi.useFakeTimers();
+    setup({ noteText: () => "" });
+    act(() => void vi.advanceTimersByTime(300));
+    fireEvent.click(screen.getByRole("button", { name: "このノート" }));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText(/下絵にする枚がありません/)).toBeTruthy();
+    // 見本に戻れる
+    fireEvent.click(
+      screen
+        .getAllByRole("button", { name: /./ })
+        .filter((button) => button.closest(".preview-tabs") !== null)[0],
+    );
+    expect(screen.getByRole("img")).toBeTruthy();
+  });
+
   test("test_CFG-02_「自分で決める」のときだけ幅と高さの欄が出る", () => {
     setup();
     expect(screen.queryByText("幅と高さ（インチ）")).toBeNull();

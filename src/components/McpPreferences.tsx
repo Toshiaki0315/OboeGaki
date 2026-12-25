@@ -41,8 +41,9 @@ export function McpPreferences({ onCopyMcpConfig }: McpPreferencesProps) {
       <p className="pref-note">
         つなぐと、Claude からノートを探す・読む・作る・足すができます。
         <strong>ノートは手元から出ません</strong>
-        （ネットワークには出ず、このパソコンの中だけで読み書きします）。
-        使わないなら、何もしなくて構いません。
+        {
+          "（ネットワークには出ず、このパソコンの中だけで読み書きします）。使わないなら、何もしなくて構いません。"
+        }
       </p>
       <div className="preferences-fields">
         {/* button を label で包まない。読み上げの名前が label の字になって
@@ -58,21 +59,21 @@ export function McpPreferences({ onCopyMcpConfig }: McpPreferencesProps) {
       </div>
       <h3 className="pref-section">つなぎ方</h3>
       <p className="pref-note">
-        上の「設定をコピー」を押し、Claude Desktop の設定ファイル
-        （claude_desktop_config.json）に貼って、Claude Desktop を開き直します。
-        ファイルに他の設定が入っているときは、コピーしたものの外側の {"{ }"}{" "}
-        を外して、いちばん外側の項目の 1
-        つとして足します。はじめての方は、ヘルプメニューの「Claude
-        とつなぐ（MCP）の手引きを置く」 から、手順を書いたノートを出せます。
+        {
+          "上の「設定をコピー」を押し、Claude Desktop の設定ファイル（claude_desktop_config.json）に貼って、Claude Desktop を開き直します。ファイルに他の設定が入っているときは、コピーしたものの外側の "
+        }
+        {"{ }"}{" "}
+        {
+          "を外して、いちばん外側の項目の 1 つとして足します。はじめての方は、ヘルプメニューの「Claude とつなぐ（MCP）の手引きを置く」から、手順を書いたノートを出せます。"
+        }
       </p>
       <h3 className="pref-section">見せない場所</h3>
       <p className="pref-note">
         見せたくないフォルダやノートは、サイドバー・一覧で
         <strong>右クリック →「Claude に渡さない」</strong>
-        で切り替えられます（ピン留めと同じ手触りです）。そこは探しても出て
-        こず、読むことも書くこともできません。中身は保管フォルダ直下の
-        .mcp-ignore に溜まります。ゴミ箱と雛形は、書かなくても最初から
-        見えません。
+        {
+          "で切り替えられます（ピン留めと同じ手触りです）。そこは探しても出てこず、読むことも書くこともできません。中身は保管フォルダ直下の .mcp-ignore に溜まります。ゴミ箱と雛形は、書かなくても最初から見えません。"
+        }
       </p>
     </div>
   );

@@ -170,8 +170,12 @@ pub fn run(
     mut on_progress: impl FnMut(f64),
     should_stop: impl Fn() -> bool,
 ) -> Result<Transcript, Failure> {
+    // 動画から取り出した音声の置き場。子プロセスは止めるときに殺すので、自分では
+    // 片付けられない。こちらで作って渡し、どう終わっても消す（32-17）
+    let workspace = tempfile::tempdir().map_err(|error| Failure::Failed(error.to_string()))?;
     let mut child = Command::new(helper)
         .arg(input)
+        .arg(workspace.path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -361,6 +365,37 @@ mod tests {
         );
         std::thread::sleep(std::time::Duration::from_millis(2500));
         assert!(!marker.exists(), "止めたあとも子プロセスが動き続けた");
+    }
+
+    #[test]
+    fn test_途中の一時ファイルは_止めても済んでも残さない() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("置き場");
+        let helper = |rest: &str| {
+            fake(
+                &dir,
+                &format!(
+                    "echo x > \"$2/a.m4a\"; printf %s \"$2\" > '{}'; {rest}",
+                    note.display()
+                ),
+            )
+        };
+        let left = || {
+            let place = std::fs::read_to_string(&note).expect("置き場を渡されていない");
+            assert!(!place.is_empty());
+            Path::new(&place).exists()
+        };
+        run(&helper("exit 0"), Path::new("/v/a.mov"), |_| {}, || false).unwrap();
+        assert!(!left(), "済んだあとに残った");
+        std::fs::remove_file(&note).unwrap();
+        let stopped = run(
+            &helper("sleep 5"),
+            Path::new("/v/a.mov"),
+            |_| {},
+            || note.exists(),
+        );
+        assert_eq!(stopped.unwrap_err(), Failure::Stopped);
+        assert!(!left(), "止めたあとに残った");
     }
 
     #[test]

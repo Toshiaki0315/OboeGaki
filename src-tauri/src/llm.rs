@@ -269,6 +269,11 @@ const MAX_BODY_BYTES: usize = 8 * 1024 * 1024; // 全体 8MB
 /// 続ける限りループは終わらない。応答全体はこの時間で打ち切る
 const MAX_TOTAL: Duration = Duration::from_secs(30 * 60);
 
+/// 応答全体の締切。待ち時間を MAX_TOTAL より長くした人のぶんは縮めない（32-17）
+fn total_limit(timeout: Duration) -> Duration {
+    MAX_TOTAL.max(timeout)
+}
+
 /// HTTP の 1 往復。行が届くたびに `on_line` を呼び、本文全体も返す。
 /// `on_line` が `false` を返したら、そこで読むのをやめる。
 fn request(
@@ -329,7 +334,7 @@ fn request_until(
     let mut collected = String::new();
     let started = std::time::Instant::now();
     loop {
-        if started.elapsed() > MAX_TOTAL {
+        if started.elapsed() > total_limit(timeout) {
             return Err(LlmError::Failed("応答が長すぎるため打ち切った".into()));
         }
         let mut line = String::new();
@@ -672,6 +677,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(answer, "あい");
+    }
+
+    #[test]
+    fn test_応答全体の締切は_30_分_待ち時間をそれより長くしていれば合わせる() {
+        let minutes = |count: u64| Duration::from_secs(count * 60);
+        assert_eq!(total_limit(minutes(10)), minutes(30));
+        assert_eq!(total_limit(minutes(60)), minutes(60));
     }
 
     #[test]

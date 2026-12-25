@@ -63,6 +63,19 @@ export function useAssistant({
   const [answer, setAnswer] = useState("");
   const [thinking, setThinking] = useState(false);
   const thinkingRef = useLatest(thinking);
+  /// 頼む支度（書き切り・材料探し）の途中か。`thinking` が立つのは支度のあとなので、
+  /// 続けて 2 度押すと 2 つ頼んでいた — 断られた 2 つ目が、走っている 1 つ目の印を
+  /// 下ろす（32-17）
+  const starting = useRef(false);
+  async function startOnce(work: () => Promise<void>) {
+    if (starting.current) return;
+    starting.current = true;
+    try {
+      await work();
+    } finally {
+      starting.current = false;
+    }
+  }
   const currentPathRef = useLatest(currentPath);
   // ノートを替えて止めた生成の続きが届いても捨てる印（次の生成で下ろす）
   const stale = useRef(false);
@@ -177,7 +190,8 @@ export function useAssistant({
   ///
   /// **材料はこちらが選ぶ。** 索引で候補を引き、その本文を渡す。渡した
   /// ノートを画面に出せるのはこちら側だけなので、出典を作文させない。
-  async function askQuestion() {
+  const askQuestion = () => startOnce(searchAndAsk);
+  async function searchAndAsk() {
     const asked = question.trim();
     if (!vaultRoot || !asked || thinking) return;
     clear();
@@ -232,7 +246,8 @@ export function useAssistant({
 
   /// ノートを読ませる（要約・レビュー）。**本文は書き換えない**
   /// （答えは横に出すだけ）。
-  async function ask(task: string) {
+  const ask = (task: string) => startOnce(() => readAndAsk(task));
+  async function readAndAsk(task: string) {
     if (!vaultRoot || !currentPath) return;
     // 施錠したノートは渡さない（ADR-0062 の「失うもの」）
     if (isLockedPath(currentPath)) {

@@ -102,8 +102,8 @@ export const PAGE_SIZES: Record<
 };
 
 /// 用紙の辺の下限・上限（CFG-04。PowerPoint の上限が 56in）。
-export const MIN_PAGE_IN = 1;
-export const MAX_PAGE_IN = 56;
+const MIN_PAGE_IN = 1;
+const MAX_PAGE_IN = 56;
 /// 片辺が他辺の何倍までか（CFG-04）。
 const MAX_PAGE_RATIO = 4;
 
@@ -187,6 +187,15 @@ function color(value: unknown, fallback: SlideColor): SlideColor {
   if (typeof bag.ref === "string") return themeRef(bag.ref);
   if (typeof bag.hex === "string") return hexColor(bag.hex) ?? fallback;
   return fallback;
+}
+
+/// もう一方の辺が `other` のときに、この辺に入れられる範囲（0.1 インチ刻み）。
+/// 読み込みの確かめ（pageSize）と同じ決まりを、打つ欄でも守る（32-17）
+export function pageSideRange(other: number): { min: number; max: number } {
+  return {
+    min: Math.max(MIN_PAGE_IN, Math.ceil((other / MAX_PAGE_RATIO) * 10) / 10),
+    max: Math.min(MAX_PAGE_IN, Math.floor(other * MAX_PAGE_RATIO * 10) / 10),
+  };
 }
 
 /// 用紙の値を確かめる（CFG-04）。だめなら幅・高さとも既定に戻す。

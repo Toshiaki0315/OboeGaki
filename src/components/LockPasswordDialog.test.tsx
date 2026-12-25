@@ -3,6 +3,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
+import { pressRightAfterComposition } from "../lib/ime-test-utils";
 import { LockPasswordDialog } from "./LockPasswordDialog";
 
 const type = (label: string, value: string) =>
@@ -54,6 +55,24 @@ describe("LockPasswordDialog: 最初に決める（決定 3: 忘れたら読め�
 });
 
 describe("LockPasswordDialog: 入れる", () => {
+  test("test_変換の確定の_Enter_では送らない（32-17）", async () => {
+    const onSubmit = vi.fn(async () => {});
+    render(
+      <LockPasswordDialog
+        mode="enter"
+        title="秘密"
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />,
+    );
+    type("パスワード", "合言葉");
+    const field = screen.getByLabelText("パスワード");
+    pressRightAfterComposition(field, "Enter");
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("合言葉", ""));
+  });
+
   test("test_施錠ノートがあれば_今のパスワードを 1 回だけ聞く", async () => {
     const onSubmit = vi.fn(async () => {});
     render(
